@@ -1,123 +1,91 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { getCityEvents, getEvent, getShows, type VenueShows } from '@/lib/api';
-import { KIND_LABEL, duration, localDate, longDay, rupees, timeOf } from '@/lib/format';
+import { getCities, getCityEvents, getEvent, getShows } from '@/lib/api';
+import { DEFAULT_CITY, categoryByKind } from '@/lib/catalog';
+import { duration, localDate } from '@/lib/format';
 import { serverNow } from '@/lib/now';
-import { site } from '@/data/site';
+import { Poster } from '@/components/browse/Poster';
+import { Showtimes, type ShowDay } from '@/components/browse/Showtimes';
 
-const DAYS = 3;
+const DAYS = 7;
 const NONE = '00000000-0000-0000-0000-000000000000';
 
 export async function generateStaticParams() {
-  const events = await getCityEvents(site.city.slug);
-  // Cache Components needs at least one sample; with the API down, a nil id renders the 404.
-  return events.length ? events.map((e) => ({ id: e.id })) : [{ id: NONE }];
+  const cities = await getCities();
+  const ids = new Set((await Promise.all(cities.map((c) => getCityEvents(c.slug)))).flat().map((e) => e.id));
+  return ids.size ? [...ids].map((id) => ({ id })) : [{ id: NONE }];
 }
 
 export async function generateMetadata({ params }: PageProps<'/events/[id]'>): Promise<Metadata> {
   const { id } = await params;
   const event = await getEvent(id);
   if (!event) return { title: 'Not found' };
-  const kind = (KIND_LABEL[event.kind] ?? 'Event').toLowerCase();
+  const one = (categoryByKind(event.kind)?.one ?? 'Event').toLowerCase();
   return {
-    title: `${event.title}: showtimes in ${site.city.name}`,
-    description: `${event.title}, a ${kind}${event.language ? ` in ${event.language}` : ''}. Live showtimes, prices and seats left in ${site.city.name} for the next ${DAYS} days.`,
+    title: `${event.title}: book tickets`,
+    description: `${event.title}, a ${one}${event.language ? ` in ${event.language}` : ''}. Showtimes, venues and prices for the next ${DAYS} days, with the booking fee shown up front.`,
   };
 }
-
-const AVAIL: Record<string, string> = { available: 'Seats free', filling_fast: 'Filling fast', sold_out: 'Sold out' };
 
 export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
   const { id } = await params;
   const event = await getEvent(id);
   if (!event) notFound();
 
-  const today = await serverNow();
-  const todayKey = localDate(today);
-  const days = await Promise.all(
-    Array.from({ length: DAYS }, async (_, i) => {
-      const date = localDate(new Date(today.getTime() + i * 86_400_000));
-      return { date, venues: await getShows(event.id, site.city.slug, date) };
+  const [cities, now] = await Promise.all([getCities(), serverNow()]);
+  const dates = Array.from({ length: DAYS }, (_, i) => localDate(new Date(now.getTime() + i * 86_400_000)));
+  const days: ShowDay[] = await Promise.all(
+    dates.map(async (date) => {
+      const perCity = await Promise.all(cities.map(async (c) => ({ city: c, venues: await getShows(event.id, c.slug, date) })));
+      return {
+        date,
+        venues: perCity
+          .sort((a, b) => Number(b.city.slug === DEFAULT_CITY) - Number(a.city.slug === DEFAULT_CITY))
+          .flatMap(({ city, venues }) => venues.map((v) => ({ ...v, city: city.name }))),
+      };
     }),
   );
-  const withShows = days.filter((d) => d.venues.length > 0);
-
-  const meta = [
-    event.language && { k: 'Language', v: event.language },
-    event.certificate && { k: 'Certificate', v: event.certificate },
-    { k: 'Running time', v: duration(event.duration_min) },
-    event.genres.length > 0 && { k: 'Genre', v: event.genres.join(', ') },
-  ].filter(Boolean) as { k: string; v: string }[];
+  const cat = categoryByKind(event.kind);
+  const chips = [event.language, event.certificate].filter(Boolean) as string[];
 
   return (
     <article className="event">
-      <header className="event__head">
-        <p className="label" data-reveal="fade" data-intro>{KIND_LABEL[event.kind] ?? 'Event'} in {site.city.name}</p>
-        <h1 className="event__title" data-split="lines" data-intro>{event.title}</h1>
-        <dl className="event__meta" data-reveal="fade" data-intro data-delay="0.25">
-          {meta.map((m) => (
-            <div key={m.k}>
-              <dt>{m.k}</dt>
-              <dd>{m.v}</dd>
-            </div>
-          ))}
-        </dl>
-        {event.description && (
-          <p className="event__desc" data-reveal="fade" data-intro data-delay="0.35">{event.description}</p>
-        )}
+      <header className="event__banner">
+        <div className="event__backdrop" aria-hidden="true">
+          <Poster title={event.title} label={event.language ?? 'Film'} landscape />
+        </div>
+        <div className="event__hero">
+          <div className="event__poster">
+            <Poster title={event.title} label={event.language ?? cat?.one ?? 'Event'} badge={event.certificate} priority />
+          </div>
+          <div className="event__info">
+            <p className="label" data-reveal="fade" data-intro>{cat?.one ?? 'Event'}</p>
+            <h1 className="event__title" data-split="lines" data-intro>{event.title}</h1>
+            {chips.length > 0 && (
+              <ul className="event__chips" aria-label="Language and certificate">
+                {chips.map((c) => <li key={c} className="event__chip">{c}</li>)}
+              </ul>
+            )}
+            <p className="event__facts">
+              {duration(event.duration_min)}
+              {event.genres.length > 0 && <> &nbsp;/&nbsp; {event.genres.join(', ')}</>}
+            </p>
+            <a className="pill pill--book" href="#showtimes" data-no-transition>
+              <span className="pill__fill" aria-hidden="true" />
+              <span className="pill__label">Book tickets</span>
+            </a>
+          </div>
+        </div>
       </header>
 
-      <section className="showtimes" aria-labelledby="showtimes-title">
-        <div className="showtimes__head">
-          <h2 id="showtimes-title" className="showtimes__title">Showtimes</h2>
-          <p className="showtimes__note">Live times and seats left. Seat maps open on this page in the next release.</p>
-        </div>
+      {event.description && (
+        <section className="event__about" aria-labelledby="about-title">
+          <h2 id="about-title" className="rail__title">About</h2>
+          <p>{event.description}</p>
+        </section>
+      )}
 
-        {withShows.length === 0 ? (
-          <p className="showtimes__empty">No shows in {site.city.name} over the next {DAYS} days.</p>
-        ) : (
-          withShows.map((d) => <Day key={d.date} date={d.date} isToday={d.date === todayKey} venues={d.venues} />)
-        )}
-      </section>
-
-      <p className="event__back">
-        <Link className="link" href="/#now">Everything on in {site.city.name}</Link>
-      </p>
+      <Showtimes days={days} today={dates[0]!} />
     </article>
-  );
-}
-
-function Day({ date, isToday, venues }: { date: string; isToday: boolean; venues: VenueShows[] }) {
-  return (
-    <section className="day" aria-label={longDay(date)} data-reveal="clip">
-      <h3 className="day__title">
-        {isToday ? 'Today, ' : ''}
-        {longDay(date)}
-      </h3>
-      <ul className="day__venues">
-        {venues.map((v) => (
-          <li key={v.venueId} className="venue">
-            <div className="venue__info">
-              <p className="venue__name">{v.name}</p>
-              {v.address && <p className="venue__addr">{v.address}</p>}
-            </div>
-            <ul className="venue__times">
-              {v.shows.map((s) => (
-                <li key={s.showId} className="slot" data-availability={s.availability}>
-                  <span className="slot__time">{timeOf(s.startsAt)}</span>
-                  <span className="slot__meta">
-                    {s.screen}, from {rupees(s.minPricePaise)}
-                  </span>
-                  <span className="slot__left">
-                    {s.availability === 'sold_out' ? AVAIL.sold_out : `${s.seatsAvailable} left`}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
