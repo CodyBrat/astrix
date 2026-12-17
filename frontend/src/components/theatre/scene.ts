@@ -18,6 +18,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 
 interface Seat {
   row: string;
@@ -32,10 +33,14 @@ export interface TheatreOptions {
   title: string;
   fontFamily: string;
   mobile: boolean;
+  /** Skip the lights-down intro and hold still. */
+  reduced?: boolean;
 }
 
 export interface Theatre {
   setProgress(p: number): void;
+  /** Pointer in [-1, 1] on both axes; the camera leans toward it. */
+  setPointer(x: number, y: number): void;
   render(dt: number): void;
   resize(): void;
   dispose(): void;
@@ -243,7 +248,11 @@ export function createTheatre(canvas: HTMLCanvasElement, opts: TheatreOptions): 
 
   // ── seats ──
   const seatGeo = makeSeatGeometry();
-  const seatMat = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.02, color: 0xffffff });
+  // velvet: a rough base with a sheen layer that catches the screen light at grazing angles
+  const seatMat = new THREE.MeshPhysicalMaterial({
+    roughness: 0.86, metalness: 0, color: 0xffffff,
+    sheen: 1, sheenRoughness: 0.42, sheenColor: new THREE.Color(0xb9cfa0),
+  });
   const seatMesh = new THREE.InstancedMesh(seatGeo, seatMat, data.seats.length);
   const baseColor: THREE.Color[] = [];
   const m4 = new THREE.Matrix4();
@@ -263,6 +272,30 @@ export function createTheatre(canvas: HTMLCanvasElement, opts: TheatreOptions): 
   seatMesh.instanceMatrix.needsUpdate = true;
   scene.add(seatMesh);
 
+  // contact shadows: a soft dark pool under every seat so nothing floats (no shadow maps needed)
+  const shadowTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!;
+    const grad = g.createRadialGradient(32, 32, 2, 32, 32, 32);
+    grad.addColorStop(0, 'rgba(0,0,0,0.85)');
+    grad.addColorStop(0.55, 'rgba(0,0,0,0.35)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  })();
+  const shadowGeo = new THREE.PlaneGeometry(0.78, 0.82);
+  shadowGeo.rotateX(-Math.PI / 2);
+  const shadows = new THREE.InstancedMesh(shadowGeo, new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.9 }), data.seats.length);
+  data.seats.forEach((s, i) => {
+    const big = s.type === 'recliner' ? 1.35 : 1;
+    m4.compose(new THREE.Vector3(seatX(s.x), rowFloor.get(s.y)! + 0.012, rowZ.get(s.y)! + 0.06), q.identity(), sc.set(big, 1, big));
+    shadows.setMatrixAt(i, m4);
+  });
+  shadows.renderOrder = 1;
+  scene.add(shadows);
+
   // ── aisle step lights (emissive dots that bloom) + a few warm point lights ──
   const aisleXs = new Set<number>();
   {
@@ -273,8 +306,8 @@ export function createTheatre(canvas: HTMLCanvasElement, opts: TheatreOptions): 
     aisleXs.add(-1.5);
     aisleXs.add(maxX + 1.5);
   }
-  const stepMat = new THREE.MeshBasicMaterial({ color: C.step });
-  const stepGeo = new THREE.BoxGeometry(0.1, 0.03, 0.04);
+  const stepMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.25, 0.82, 0.42), toneMapped: false });
+  const stepGeo = new THREE.BoxGeometry(0.06, 0.018, 0.02);
   const steps = new THREE.InstancedMesh(stepGeo, stepMat, aisleXs.size * rows.length * 2);
   let k = 0;
   for (const ax of aisleXs) {
@@ -296,20 +329,33 @@ export function createTheatre(canvas: HTMLCanvasElement, opts: TheatreOptions): 
     ],
     2048, 870, null, data.fontFamily,
   );
-  // a cinematic grade behind the title: moss at the centre falling off to black at the edges
-  {
-    const c = screenTex.image as HTMLCanvasElement;
-    const g = c.getContext('2d')!;
-    g.globalCompositeOperation = 'destination-over';
-    const grad = g.createRadialGradient(1024, 450, 60, 1024, 450, 1150);
-    grad.addColorStop(0, '#4f6a43');
-    grad.addColorStop(0.55, '#2a3824');
-    grad.addColorStop(1, '#0c100b');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 2048, 870);
-    screenTex.needsUpdate = true;
-  }
-  const screenMat = new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false, color: new THREE.Color(1.15, 1.15, 1.12) });
+  // the picture: drifting pools of moss, teal and amber light under a gate weave and a soft
+  // flicker, like the opening seconds of a film, with the title card laid over it
+  const screenMat = new THREE.ShaderMaterial({
+    uniforms: { uTitle: { value: screenTex }, uTime: { value: 0 }, uLevel: { value: 0.15 }, uTitleIn: { value: 0 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `
+      uniform sampler2D uTitle; uniform float uTime; uniform float uLevel; uniform float uTitleIn; varying vec2 vUv;
+      float blob(vec2 uv, vec2 c, float r){ float d = length((uv - c) * vec2(2.35, 1.0)); return exp(-d * d / (r * r)); }
+      void main(){
+        float t = uTime;
+        vec2 weave = vec2(sin(t * 11.0) * 0.0006, sin(t * 7.0 + 1.3) * 0.0009);
+        vec2 uv = vUv + weave;
+        vec3 col = vec3(0.025, 0.035, 0.022);
+        col += vec3(0.31, 0.42, 0.26) * blob(uv, vec2(0.5 + 0.18 * sin(t * 0.11), 0.52 + 0.08 * sin(t * 0.17)), 0.42);
+        col += vec3(0.08, 0.24, 0.22) * blob(uv, vec2(0.18 + 0.1 * sin(t * 0.07 + 2.0), 0.4), 0.33);
+        col += vec3(0.36, 0.22, 0.07) * blob(uv, vec2(0.86 + 0.06 * sin(t * 0.09 + 4.0), 0.62 + 0.1 * sin(t * 0.13)), 0.26);
+        // a slow light leak sweeping across
+        float leak = smoothstep(0.35, 0.0, abs(uv.x - fract(t * 0.035) * 1.6 + 0.3)) * 0.18;
+        col += vec3(0.9, 0.62, 0.32) * leak;
+        float flicker = 0.94 + 0.035 * sin(t * 1.3) + 0.025 * sin(t * 3.7 + 0.6);
+        vec4 title = texture2D(uTitle, uv);
+        col = mix(col, title.rgb * 1.08, title.a * uTitleIn);
+        float vign = smoothstep(1.1, 0.25, length((vUv - 0.5) * vec2(1.7, 1.25)));
+        gl_FragColor = vec4(col * flicker * vign * uLevel * 1.25, 1.0);
+      }`,
+    toneMapped: false,
+  });
   const screen = new THREE.Mesh(new THREE.PlaneGeometry(SCREEN_W, SCREEN_H), screenMat);
   screen.position.set(0, SCREEN_Y, SCREEN_Z);
   scene.add(screen);
@@ -332,6 +378,67 @@ export function createTheatre(canvas: HTMLCanvasElement, opts: TheatreOptions): 
       scene.add(l);
       warm.push(l);
     }
+  }
+
+  // sconces: the warm lights get a visible fitting that blooms
+  const sconceMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.15, 0.7), toneMapped: false });
+  const sconceGeo = new RoundedBoxGeometry(0.08, 0.42, 0.16, 2, 0.03);
+  for (const l of warm) {
+    const sconce = new THREE.Mesh(sconceGeo, sconceMat);
+    sconce.position.copy(l.position).setX(Math.sign(l.position.x) * (roomW / 2 - 0.05));
+    scene.add(sconce);
+  }
+
+  // exit signs, the one green every cinema has
+  const exitTex = textTexture([{ text: 'EXIT', size: 70, weight: 600, color: '#c9de7e', y: 64, tracking: 14 }], 256, 128, '#0d140b', data.fontFamily);
+  const exitMat = new THREE.MeshBasicMaterial({ map: exitTex, toneMapped: false, color: new THREE.Color(1.4, 1.5, 1.3) });
+  for (const side of [-1, 1]) {
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.35), exitMat);
+    sign.position.set((side * roomW) / 2 - side * 0.02, 2.6, SCREEN_Z + 1.6);
+    sign.rotation.y = -side * Math.PI / 2;
+    scene.add(sign);
+  }
+
+  // star ceiling: fibre-optic points that twinkle and dim with the house lights
+  const starN = opts.mobile ? 260 : 620;
+  const starPos = new Float32Array(starN * 3);
+  const starSeed = new Float32Array(starN);
+  for (let i = 0; i < starN; i++) {
+    starPos[i * 3] = (Math.random() - 0.5) * (roomW - 0.6);
+    starPos[i * 3 + 1] = height - 0.02;
+    starPos[i * 3 + 2] = SCREEN_Z + 0.5 + Math.random() * (length - 1.5);
+    starSeed[i] = Math.random() * 100;
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  starGeo.setAttribute('seed', new THREE.BufferAttribute(starSeed, 1));
+  const starMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uStrength: { value: 0 }, uScale: { value: 1 } },
+    vertexShader: `attribute float seed; uniform float uTime; uniform float uScale; varying float vF;
+      void main(){
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = uScale * (0.8 + fract(seed * 7.1) * 1.4) * (10.0 / max(-mv.z, 0.5));
+        vF = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(uTime * (0.4 + fract(seed) * 1.3) + seed), 3.0);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `uniform float uStrength; varying float vF;
+      void main(){ float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.0, d) * vF * uStrength; gl_FragColor = vec4(vec3(1.0, 0.95, 0.82) * a, 1.0); }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  scene.add(new THREE.Points(starGeo, starMat));
+
+  // the polished stage in front of the screen reflects the picture (desktop only: it renders the scene twice)
+  if (!opts.mobile) {
+    const stageDepth = FRONT_Z - 1.2 - (SCREEN_Z + 0.2);
+    const mirror = new Reflector(new THREE.PlaneGeometry(roomW, stageDepth), {
+      clipBias: 0.003,
+      textureWidth: Math.round(window.innerWidth * 0.5),
+      textureHeight: Math.round(window.innerHeight * 0.5),
+      color: 0x3c4437,
+    });
+    mirror.rotation.x = -Math.PI / 2;
+    mirror.position.set(0, 0.002, SCREEN_Z + 0.2 + stageDepth / 2);
+    scene.add(mirror);
   }
 
   // ── the projector beam: an additive pyramid from the booth port to the screen, plus dust ──
@@ -436,6 +543,16 @@ export function createTheatre(canvas: HTMLCanvasElement, opts: TheatreOptions): 
   // ── state ──
   let progress = 0;
   let time = 0;
+  // the lights-down intro: house lights up at load, dimming as the picture comes up
+  let intro = opts.reduced ? 1 : 0;
+  const pointer = new THREE.Vector2();
+  const pointerSmooth = new THREE.Vector2();
+  const lean = new THREE.Vector3();
+  const right = new THREE.Vector3();
+  // adaptive resolution: drop the pixel ratio a step if frames run long
+  let dpr = renderer.getPixelRatio();
+  let frameAcc = 0;
+  let frameCount = 0;
   let lastGlow = -1;
   const heldColor = new THREE.Color(C.held);
   const featIndex = data.seats.indexOf(feat);
@@ -457,19 +574,32 @@ export function createTheatre(canvas: HTMLCanvasElement, opts: TheatreOptions): 
     const breath = (1 - smooth(0.55, 0.62, p)) * (1 - crane);
     camPos.y += Math.sin(time * 1.7) * 0.025 * breath;
     camPos.x += Math.sin(time * 0.9) * 0.02 * breath;
+    // the camera leans a little toward the pointer: more while walking, less overhead
+    const leanAmt = 0.55 * (1 - crane) + 0.12 * crane;
+    right.subVectors(camLook, camPos).cross(camera.up).normalize();
+    lean.copy(right).multiplyScalar(pointerSmooth.x * leanAmt);
+    lean.y -= pointerSmooth.y * leanAmt * 0.55;
     camera.position.copy(camPos);
     camera.up.set(0, 1, 0);
     if (crane > 0.98) camera.up.set(0, 0, -1);
-    camera.lookAt(camLook);
+    camera.lookAt(camLook.add(lean));
     // long lens overhead flattens the room into a plan
     camera.fov = THREE.MathUtils.lerp(48, 32, crane);
     camera.updateProjectionMatrix();
 
     // house lights rise and the projector dims as the room becomes the map
-    beamMat.uniforms.uStrength!.value = 1 - crane * 0.85;
-    dustMat.uniforms.uStrength!.value = 1 - crane;
-    fill.intensity = 0.18 + crane * 1.6;
-    screenLight.intensity = 5 - crane * 2;
+    const house = 1 - intro; // house lights: full at load, gone once the picture is up
+    const flicker = 0.94 + 0.035 * Math.sin(time * 1.3) + 0.025 * Math.sin(time * 3.7 + 0.6);
+    beamMat.uniforms.uStrength!.value = (1 - crane * 0.85) * intro;
+    dustMat.uniforms.uStrength!.value = (1 - crane) * intro;
+    starMat.uniforms.uStrength!.value = (0.25 + 0.75 * intro) * (1 - crane * 0.6);
+    screenMat.uniforms.uLevel!.value = 0.12 + 0.88 * intro;
+    screenMat.uniforms.uTitleIn!.value = smooth(0.45, 1, intro);
+    fill.intensity = 0.18 + crane * 1.6 + house * 3.2;
+    for (const l of warm) l.intensity = 1.4 + house * 14;
+    renderer.toneMappingExposure = 1.05 + house * 0.55;
+    sconceMat.color.setRGB(1.6 + house * 1.4, 1.15 + house * 1, 0.7 + house * 0.6);
+    screenLight.intensity = (5 - crane * 2) * (0.12 + 0.88 * intro) * flicker;
     (scene.fog as THREE.FogExp2).density = 0.012 * (1 - crane * 0.85);
     grain.uniforms.uVignette!.value = 1 - crane * 0.5;
 
@@ -494,6 +624,7 @@ export function createTheatre(canvas: HTMLCanvasElement, opts: TheatreOptions): 
     camera.filmGauge = 35;
     camera.updateProjectionMatrix();
     dustMat.uniforms.uScale!.value = renderer.getPixelRatio() * (h / 900);
+    starMat.uniforms.uScale!.value = renderer.getPixelRatio() * (h / 900);
   }
   resize();
   applyProgress(0);
@@ -502,13 +633,32 @@ export function createTheatre(canvas: HTMLCanvasElement, opts: TheatreOptions): 
     setProgress(p) {
       progress = Math.min(1, Math.max(0, p));
     },
+    setPointer(x, y) {
+      pointer.set(x, y);
+    },
     render(dt) {
       time += dt;
+      if (!opts.reduced) intro = smooth(0.5, 3.1, time);
+      pointerSmooth.lerp(pointer, 1 - Math.pow(0.02, dt));
       beamMat.uniforms.uTime!.value = time;
       dustMat.uniforms.uTime!.value = time;
+      starMat.uniforms.uTime!.value = time;
+      screenMat.uniforms.uTime!.value = time;
       grain.uniforms.uTime!.value = time;
       applyProgress(progress);
       composer.render(dt);
+      // after a second of frames, step resolution down if we are under ~40 fps
+      frameAcc += dt;
+      frameCount++;
+      if (frameCount === 60) {
+        if (frameAcc / frameCount > 1 / 40 && dpr > 1) {
+          dpr = Math.max(1, dpr - 0.25);
+          renderer.setPixelRatio(dpr);
+          resize();
+        }
+        frameAcc = 0;
+        frameCount = 0;
+      }
     },
     resize,
     dispose() {
@@ -521,6 +671,8 @@ export function createTheatre(canvas: HTMLCanvasElement, opts: TheatreOptions): 
         (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach((mm) => mm.dispose());
       });
       screenTex.dispose();
+      exitTex.dispose();
+      shadowTex.dispose();
     },
   };
 }

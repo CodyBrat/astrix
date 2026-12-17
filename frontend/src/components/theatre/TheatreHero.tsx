@@ -60,7 +60,7 @@ export function TheatreHero() {
     io.observe(el);
 
     const tick = (_t: number, dtMs: number) => {
-      if (!theatre || !visible) return;
+      if (!theatre || !visible || document.hidden) return;
       p += (target - p) * (1 - Math.pow(0.0025, dtMs / 1000)); // damped follow: the camera eases after the scroll
       theatre.setProgress(p);
       theatre.render(Math.min(dtMs, 50) / 1000);
@@ -76,6 +76,7 @@ export function TheatreHero() {
           title: copy.screenTitle,
           fontFamily: getComputedStyle(document.body).fontFamily,
           mobile: matchMedia('(max-width: 767px)').matches,
+          reduced,
         });
       } catch {
         el.dataset.webgl = 'off'; // no WebGL: the poster gradient and the copy remain
@@ -89,12 +90,17 @@ export function TheatreHero() {
 
     const onResize = () => theatre?.resize();
     addEventListener('resize', onResize);
+    // desktop: the camera leans toward the pointer
+    const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
+    const onPointer = (e: PointerEvent) => theatre?.setPointer((e.clientX / innerWidth) * 2 - 1, (e.clientY / innerHeight) * 2 - 1);
+    if (fine && !reduced) addEventListener('pointermove', onPointer, { passive: true });
     return () => {
       disposed = true;
       gsap.ticker.remove(tick);
       st?.kill();
       io.disconnect();
       removeEventListener('resize', onResize);
+      removeEventListener('pointermove', onPointer);
       theatre?.dispose();
     };
   }, []);
