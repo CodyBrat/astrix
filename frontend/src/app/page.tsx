@@ -1,17 +1,6 @@
-import { TheatreHero } from '@/components/theatre/TheatreHero';
-import { NowShowing } from '@/components/home/NowShowing';
-import { HoldSection } from '@/components/home/HoldSection';
-import { Statement } from '@/components/home/Statement';
-import { Cities } from '@/components/home/Cities';
+import { CityHome } from '@/components/browse/CityHome';
+import { DEFAULT_CITY } from '@/lib/catalog';
 
 export default function Home() {
-  return (
-    <>
-      <TheatreHero />
-      <NowShowing />
-      <HoldSection />
-      <Statement />
-      <Cities />
-    </>
-  );
+  return <CityHome city={DEFAULT_CITY} />;
 }

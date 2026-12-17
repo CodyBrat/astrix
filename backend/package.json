@@ -11,7 +11,8 @@
     "worker": "tsx src/worker.ts | pino-pretty",
     "start": "node --import tsx src/server.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:seed:catalog": "tsx src/scripts/seed-catalog.ts"
   },
   "author": "",
   "license": "ISC",

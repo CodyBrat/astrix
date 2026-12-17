@@ -137,14 +137,21 @@ export async function listCities() {
 export async function listEventsInCity(citySlug: string, kind?: string) {
   const { rows } = await pool.query(
     `SELECT e.id, e.kind, e.title, e.language, e.certificate, e.genres, e.poster_url, e.duration_min,
-            min(sh.starts_at) AS next_show_at
+            min(sh.starts_at) AS next_show_at,
+            count(DISTINCT sh.id)::int AS show_count,
+            count(DISTINCT v.id)::int AS venue_count,
+            (array_agg(v.name ORDER BY sh.starts_at))[1] AS next_venue,
+            (SELECT min(ss.price_paise) FROM show_seats ss JOIN shows s2 ON s2.id = ss.show_id
+              JOIN screens sc2 ON sc2.id = s2.screen_id JOIN venues v2 ON v2.id = sc2.venue_id
+              WHERE s2.event_id = e.id AND v2.city_id = c.id AND s2.status = 'on_sale' AND s2.starts_at > now()
+            ) AS min_price_paise
      FROM events e
      JOIN shows sh ON sh.event_id = e.id AND sh.status = 'on_sale' AND sh.starts_at > now()
      JOIN screens sc ON sc.id = sh.screen_id
      JOIN venues v ON v.id = sc.venue_id
      JOIN cities c ON c.id = v.city_id AND c.slug = $1
      WHERE ($2::text IS NULL OR e.kind = $2)
-     GROUP BY e.id
+     GROUP BY e.id, c.id
      ORDER BY next_show_at`,
     [citySlug, kind ?? null],
   );

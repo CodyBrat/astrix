@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from 'next';
 import { Motion } from '@/components/Motion';
-import { SiteDock } from '@/components/SiteDock';
+import { Header } from '@/components/Header';
+import { getCities, getCityEvents } from '@/lib/api';
+import { toSearchItem } from '@/lib/catalog';
 import { Footer } from '@/components/Footer';
 import { site } from '@/data/site';
 import { lexend } from './fonts';
@@ -31,7 +33,13 @@ const jsonLd = {
   description: site.description,
 };
 
-export default function RootLayout({ children }: LayoutProps<'/'>) {
+export default async function RootLayout({ children }: LayoutProps<'/'>) {
+  // the header's city picker and instant search, built once from the catalogue (cached)
+  const cities = await getCities();
+  const perCity = await Promise.all(cities.map(async (c) => ({ city: c, events: await getCityEvents(c.slug) })));
+  const headerCities = perCity.map(({ city, events }) => ({ slug: city.slug, name: city.name, count: events.length }));
+  const index = perCity.flatMap(({ city, events }) => events.map((e) => toSearchItem(e, city.slug)));
+
   return (
     <html lang="en-IN" className={lexend.variable} suppressHydrationWarning>
       <head>
@@ -40,7 +48,7 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
       <body>
         <a className="skip-link" href="#main">Skip to content</a>
         <div id="curtain" aria-hidden="true"><div className="curtain__panel" /></div>
-        <SiteDock />
+        <Header cities={headerCities} index={index} />
         <main id="main" tabIndex={-1}>{children}</main>
         <Footer />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }} />

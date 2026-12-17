@@ -23,9 +23,13 @@ export interface EventSummary {
   poster_url: string | null;
   duration_min: number;
   next_show_at: string;
+  show_count: number;
+  venue_count: number;
+  next_venue: string;
+  min_price_paise: number | null;
 }
 
-export interface EventDetail extends Omit<EventSummary, 'next_show_at'> {
+export interface EventDetail extends Omit<EventSummary, 'next_show_at' | 'show_count' | 'venue_count' | 'next_venue' | 'min_price_paise'> {
   description: string | null;
 }
 
