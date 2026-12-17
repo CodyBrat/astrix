@@ -1,0 +1,84 @@
+import 'server-only';
+import { cacheLife } from 'next/cache';
+
+/** Base URL of the Astrix backend (backend/ in this repo). */
+const API = (process.env.ASTRIX_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
+
+export type EventKind = 'movie' | 'concert' | 'play' | 'sport' | 'comedy' | 'other';
+
+export interface City {
+  id: string;
+  name: string;
+  slug: string;
+  timezone: string;
+}
+
+export interface EventSummary {
+  id: string;
+  kind: EventKind;
+  title: string;
+  language: string | null;
+  certificate: string | null;
+  genres: string[];
+  poster_url: string | null;
+  duration_min: number;
+  next_show_at: string;
+}
+
+export interface EventDetail extends Omit<EventSummary, 'next_show_at'> {
+  description: string | null;
+}
+
+export interface ShowSlot {
+  showId: string;
+  startsAt: string;
+  screen: string;
+  minPricePaise: number;
+  maxPricePaise: number;
+  seatsAvailable: number;
+  availability: 'available' | 'filling_fast' | 'sold_out';
+}
+
+export interface VenueShows {
+  venueId: string;
+  name: string;
+  address: string | null;
+  shows: ShowSlot[];
+}
+
+async function get<T>(path: string): Promise<T | null> {
+  try {
+    const res = await fetch(`${API}/v1${path}`, { headers: { accept: 'application/json' } });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    // Backend down: pages render their empty states instead of failing the build.
+    return null;
+  }
+}
+
+export async function getCities(): Promise<City[]> {
+  'use cache';
+  cacheLife('minutes');
+  return (await get<City[]>('/cities')) ?? [];
+}
+
+export async function getCityEvents(citySlug: string): Promise<EventSummary[]> {
+  'use cache';
+  cacheLife('minutes');
+  return (await get<EventSummary[]>(`/cities/${encodeURIComponent(citySlug)}/events`)) ?? [];
+}
+
+export async function getEvent(id: string): Promise<EventDetail | null> {
+  'use cache';
+  cacheLife('minutes');
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  return get<EventDetail>(`/events/${id}`);
+}
+
+export async function getShows(eventId: string, citySlug: string, date: string): Promise<VenueShows[]> {
+  'use cache';
+  cacheLife('minutes');
+  return (await get<VenueShows[]>(`/events/${eventId}/shows?city=${encodeURIComponent(citySlug)}&date=${date}`)) ?? [];
+}
+

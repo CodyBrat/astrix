@@ -1,0 +1,127 @@
+'use client';
+import Link from 'next/link';
+import { useEffect, useRef } from 'react';
+import { gsap } from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import { prefersReducedMotion } from '@/engine';
+import { theatreCopy as copy } from '@/data/site';
+import type { Theatre } from './scene';
+
+gsap.registerPlugin(ScrollTrigger);
+
+/** Chapters as progress windows [in-start, in-end, out-start, out-end]. */
+const CHAPTERS = [
+  [-1, 0, 0.12, 0.2],     // the booth: title
+  [0.5, 0.58, 0.66, 0.72], // seated
+  [0.9, 0.97, 2, 2],      // overhead: the call to action stays
+] as const;
+
+const fade = (p: number, [a, b, c, d]: readonly number[]) =>
+  p <= a || p >= d ? 0 : p < b ? (p - a) / (b - a) : p > c ? 1 - (p - c) / (d - c) : 1;
+
+export function TheatreHero() {
+  const section = useRef<HTMLElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const chapters = useRef<(HTMLDivElement | null)[]>([]);
+  const cue = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    const el = section.current;
+    const cv = canvas.current;
+    if (!el || !cv) return;
+    const reduced = prefersReducedMotion();
+    let theatre: Theatre | null = null;
+    let disposed = false;
+    let target = reduced ? 0.62 : 0;
+    let p = target;
+    let visible = true;
+
+    const paintOverlays = (v: number) => {
+      chapters.current.forEach((node, i) => {
+        if (!node) return;
+        const o = reduced ? (i === 1 ? 1 : 0) : fade(v, CHAPTERS[i]!);
+        node.style.opacity = String(o);
+        node.style.translate = `0 ${(1 - o) * 14}px`;
+        node.style.visibility = o < 0.01 ? 'hidden' : 'visible';
+      });
+      if (cue.current) cue.current.style.opacity = String(reduced ? 0 : Math.max(0, 1 - v / 0.06));
+    };
+    paintOverlays(p);
+
+    const st = reduced
+      ? null
+      : ScrollTrigger.create({
+          trigger: el,
+          start: 'top top',
+          end: 'bottom bottom',
+          onUpdate: (self) => { target = self.progress; },
+        });
+    const io = new IntersectionObserver(([e]) => { visible = !!e?.isIntersecting; });
+    io.observe(el);
+
+    const tick = (_t: number, dtMs: number) => {
+      if (!theatre || !visible) return;
+      p += (target - p) * (1 - Math.pow(0.0025, dtMs / 1000)); // damped follow: the camera eases after the scroll
+      theatre.setProgress(p);
+      theatre.render(Math.min(dtMs, 50) / 1000);
+      paintOverlays(p);
+    };
+
+    (async () => {
+      await document.fonts.ready;
+      const { createTheatre } = await import('./scene');
+      if (disposed) return;
+      try {
+        theatre = createTheatre(cv, {
+          title: copy.screenTitle,
+          fontFamily: getComputedStyle(document.body).fontFamily,
+          mobile: matchMedia('(max-width: 767px)').matches,
+        });
+      } catch {
+        el.dataset.webgl = 'off'; // no WebGL: the poster gradient and the copy remain
+        return;
+      }
+      theatre.setProgress(p);
+      theatre.render(0.016);
+      el.dataset.ready = 'true';
+      if (!reduced) gsap.ticker.add(tick);
+    })();
+
+    const onResize = () => theatre?.resize();
+    addEventListener('resize', onResize);
+    return () => {
+      disposed = true;
+      gsap.ticker.remove(tick);
+      st?.kill();
+      io.disconnect();
+      removeEventListener('resize', onResize);
+      theatre?.dispose();
+    };
+  }, []);
+
+  return (
+    <section ref={section} className="theatre" aria-labelledby="theatre-title">
+      <div className="theatre__stage">
+        <canvas ref={canvas} className="theatre__canvas" aria-hidden="true" />
+        <div className="theatre__shade" aria-hidden="true" />
+
+        <div ref={(n) => { chapters.current[0] = n; }} className="theatre__chapter theatre__chapter--open">
+          <p className="label">{copy.label}</p>
+          <h1 id="theatre-title" className="theatre__title">{copy.title}</h1>
+        </div>
+        <div ref={(n) => { chapters.current[1] = n; }} className="theatre__chapter theatre__chapter--seat" aria-hidden="true">
+          <p className="theatre__seat">{copy.seated}</p>
+        </div>
+        <div ref={(n) => { chapters.current[2] = n; }} className="theatre__chapter theatre__chapter--end">
+          <p className="theatre__end">{copy.end}</p>
+          <Link className="pill pill--light" href="/#now">
+            <span className="pill__fill" aria-hidden="true" />
+            <span className="pill__label">{copy.cta}</span>
+          </Link>
+        </div>
+
+        <p ref={cue} className="theatre__cue" aria-hidden="true">{copy.cue}<span className="theatre__track" /></p>
+      </div>
+    </section>
+  );
+}
