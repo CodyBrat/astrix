@@ -1,8 +1,15 @@
 import 'server-only';
 import { cacheLife } from 'next/cache';
 
-/** Base URL of the Astrix backend (backend/ in this repo). */
-const API = (process.env.ASTRIX_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
+import * as standalone from './standalone';
+
+/**
+ * Where the site's data comes from.
+ * - ASTRIX_API_URL set: the Astrix backend (backend/ in this repo), the real source with bookings.
+ * - ASTRIX_API_URL unset: standalone mode for hosting the site on its own. Films come straight from
+ *   TMDB (TMDB_API_KEY, server-only) and cinemas, live events and showtimes from a sample catalogue.
+ */
+const API = process.env.ASTRIX_API_URL?.trim().replace(/\/$/, '') || null;
 
 export type EventKind = 'movie' | 'concert' | 'play' | 'sport' | 'comedy' | 'other';
 
@@ -71,18 +78,21 @@ async function get<T>(path: string): Promise<T | null> {
 export async function getCities(): Promise<City[]> {
   'use cache';
   cacheLife('minutes');
+  if (!API) return standalone.getCities();
   return (await get<City[]>('/cities')) ?? [];
 }
 
 export async function getCityEvents(citySlug: string): Promise<EventSummary[]> {
   'use cache';
   cacheLife('minutes');
+  if (!API) return standalone.getCityEvents(citySlug);
   return (await get<EventSummary[]>(`/cities/${encodeURIComponent(citySlug)}/events`)) ?? [];
 }
 
 export async function getEvent(id: string): Promise<EventDetail | null> {
   'use cache';
   cacheLife('minutes');
+  if (!API) return standalone.getEvent(id);
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   return get<EventDetail>(`/events/${id}`);
 }
@@ -90,6 +100,7 @@ export async function getEvent(id: string): Promise<EventDetail | null> {
 export async function getShows(eventId: string, citySlug: string, date: string): Promise<VenueShows[]> {
   'use cache';
   cacheLife('minutes');
+  if (!API) return standalone.getShows(eventId, citySlug, date);
   return (await get<VenueShows[]>(`/events/${eventId}/shows?city=${encodeURIComponent(citySlug)}&date=${date}`)) ?? [];
 }
 
