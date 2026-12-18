@@ -21,6 +21,12 @@ export interface EventSummary {
   certificate: string | null;
   genres: string[];
   poster_url: string | null;
+  backdrop_url: string | null;
+  /** TMDB audience score out of 10, and how many votes it is based on. Null for our own events. */
+  rating: string | number | null;
+  vote_count: number | null;
+  release_date: string | null;
+  source: string | null;
   duration_min: number;
   next_show_at: string;
   show_count: number;
@@ -31,6 +37,7 @@ export interface EventSummary {
 
 export interface EventDetail extends Omit<EventSummary, 'next_show_at' | 'show_count' | 'venue_count' | 'next_venue' | 'min_price_paise'> {
   description: string | null;
+  trailer_url: string | null;
 }
 
 export interface ShowSlot {

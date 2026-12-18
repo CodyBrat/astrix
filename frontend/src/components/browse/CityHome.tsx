@@ -9,7 +9,8 @@ import { Rail } from './Rail';
 export async function CityHome({ city }: { city: string }) {
   const [events, cities, now] = await Promise.all([getCityEvents(city), getCities(), serverNow()]);
   const cityName = cities.find((c) => c.slug === city)?.name ?? city;
-  const movies = events.filter((e) => e.kind === 'movie').sort((a, b) => b.show_count - a.show_count);
+  // the releases most people have seen and rated lead, then the ones on the most screens
+  const movies = events.filter((e) => e.kind === 'movie').sort((a, b) => (b.vote_count ?? 0) - (a.vote_count ?? 0) || b.show_count - a.show_count);
   const live = events.filter((e) => e.kind !== 'movie');
   const nights = live.filter((e) => e.kind === 'comedy' || e.kind === 'play');
   const counts = Object.fromEntries(CATEGORIES.map((c) => [c.slug, events.filter((e) => e.kind === c.kind).length]));

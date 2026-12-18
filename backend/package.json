@@ -12,7 +12,8 @@
     "start": "node --import tsx src/server.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "db:seed:catalog": "tsx src/scripts/seed-catalog.ts"
+    "db:seed:catalog": "tsx src/scripts/seed-catalog.ts",
+    "db:seed:tmdb": "tsx src/scripts/seed-tmdb.ts"
   },
   "author": "",
   "license": "ISC",

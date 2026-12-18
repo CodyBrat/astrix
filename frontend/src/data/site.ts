@@ -20,17 +20,33 @@ export const site = {
 };
 
 export const theatreCopy = {
-  label: 'Astrix, Mumbai',
-  title: 'Your seat is waiting.',
-  cue: 'Scroll to walk in',
-  seated: 'Row E, seat 7. Lights down.',
-  end: 'Pick yours.',
-  cta: 'Find a show',
+  label: 'Movies, concerts, comedy, theatre and sports',
+  title: "Book what's on in Mumbai.",
+  lede: 'Showtimes, seats and tickets for every film, gig, play and match in the city, in one place.',
+  primary: 'Browse movies',
+  secondary: 'Live events',
+  cue: 'Scroll to see how booking works',
+  beats: [
+    {
+      step: 'Find',
+      title: 'Every cinema and showtime, side by side.',
+      text: 'Compare times, languages and prices across venues near you, for today and the week ahead.',
+    },
+    {
+      step: 'Choose',
+      title: 'Pick the exact seat you want.',
+      text: `See the live seat map. Once you pick, the seat is held for you for ${site.holdMinutes} minutes while you pay.`,
+    },
+  ],
+  end: 'Pay once. Your ticket is ready instantly.',
+  cta: 'See all shows',
   screenTitle: 'Lights down.',
 };
 
 export const footer = {
   rights: '© 2026 Astrix',
+  // TMDB's terms require this credit wherever their data or images appear.
+  tmdb: 'Film data and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.',
 };
 
 export const notFound = {
