@@ -1,36 +1,37 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Astrix frontend
 
-## Getting Started
+The Astrix website: Next.js 16 (App Router, Cache Components), GSAP and Lenis for motion, and a
+three.js cinema in the hero.
 
-First, run the development server:
+## Run it locally
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env.local   # then fill in TMDB_API_KEY
+npm install
+npm run dev                  # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Where the data comes from
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| `ASTRIX_API_URL` | Data source |
+|---|---|
+| unset (standalone) | Films now playing in India come straight from TMDB, fetched on the server with `TMDB_API_KEY`. Cinemas, live events and showtimes come from the sample catalogue in `src/lib/standalone/`. Seat counts are simulated, and there is no booking. |
+| set | The Astrix backend (`../backend`) supplies everything, including real seat availability. |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Every page reads data through the four functions in `src/lib/api.ts`, which pick the source.
+Listings refresh every minute and TMDB results every few hours.
 
-## Learn More
+## Deploy to Vercel
 
-To learn more about Next.js, take a look at the following resources:
+1. Import the GitHub repository in Vercel, and set **Root Directory** to `frontend`. The framework
+   (Next.js) and Node 24 are detected automatically.
+2. Under **Environment Variables**, add `TMDB_API_KEY` for Production and Preview. Do not add a
+   `NEXT_PUBLIC_` prefix: the key is read on the server and must never reach the browser.
+3. Leave `ASTRIX_API_URL` unset until the backend is hosted. `SITE_URL` is optional; canonical
+   links and the sitemap use the Vercel production address until a custom domain is set.
+4. Deploy. Pushes to the production branch redeploy, and other branches get preview URLs.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+To use a custom domain (for example a runs-on.dev name), add it under **Settings > Domains** and
+point a CNAME at the target Vercel shows. Then set `SITE_URL` to it and redeploy.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+TMDB's terms require the attribution in the site footer. The free TMDB key is for non-commercial use.

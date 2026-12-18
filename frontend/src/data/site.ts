@@ -2,15 +2,19 @@
  * Every visible string on the marketing pages lives here.
  *
  * Assumptions (placeholder: true), mirrored in DESIGN.md:
- * - url: https://astrix.in is a placeholder production domain.
+ * - url: no domain yet; it falls back to the Vercel production address (see `url` below).
  * - Facts below (8 minute hold, ₹30 fee, one entry per ticket, refund on a lost seat) are the
  *   backend's configured behaviour, not marketing claims. Change them together with backend/.env.
  */
 
 export const site = {
   name: 'Astrix',
-  // placeholder: true. Set SITE_URL to the real domain at deploy; canonical, OG and sitemap use it.
-  url: (process.env.SITE_URL ?? 'https://astrix.in').replace(/\/$/, ''),
+  // Canonical, OG and sitemap URLs. SITE_URL wins (set it once you have a domain); on Vercel the
+  // production deployment's own address is used otherwise, and locally the dev server.
+  url: (
+    process.env.SITE_URL ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : 'http://localhost:3000')
+  ).replace(/\/$/, ''),
   city: { slug: 'mumbai', name: 'Mumbai' },
   description:
     'Tickets for films, gigs, matches, plays and stand-up in Mumbai. Pick your exact seat, see the whole price first, and it is held for you while you pay.',
