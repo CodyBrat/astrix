@@ -48,3 +48,11 @@ export const KIND_LABEL: Record<string, string> = {
   comedy: 'Stand-up',
   other: 'Event',
 };
+
+/** "7.4" and "1.2K votes" for a TMDB score; null until at least 20 people have voted. */
+export function score(rating: string | number | null, votes: number | null) {
+  if (rating == null || !votes || votes < 20) return null; // a handful of votes is noise, not a score
+  const value = Number(rating).toFixed(1);
+  const count = votes >= 1000 ? `${(votes / 1000).toFixed(votes >= 10000 ? 0 : 1)}K` : String(votes);
+  return { value, votes: `${count} votes` };
+}

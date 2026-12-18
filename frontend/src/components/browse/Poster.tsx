@@ -1,3 +1,5 @@
+import { imageSet } from '@/lib/images';
+
 /**
  * Generated poster art. The catalogue has no real key art yet, so every title gets a poster
  * composed from its own name: palette and composition are picked by a hash of the title, so a
@@ -21,8 +23,32 @@ function hash(s: string) {
 }
 
 export function Poster({
-  title, label, sub, badge, landscape = false, priority = false,
-}: { title: string; label: string; sub?: string; badge?: string | null; landscape?: boolean; priority?: boolean }) {
+  title, label, sub, badge, landscape = false, priority = false, src, sizes,
+}: {
+  title: string; label: string; sub?: string; badge?: string | null; landscape?: boolean; priority?: boolean;
+  /** Real key art (a TMDB poster or backdrop URL). Without it the generated poster is drawn. */
+  src?: string | null;
+  sizes?: string;
+}) {
+  if (src) {
+    const img = imageSet(src, landscape ? 'backdrop' : 'poster');
+    return (
+      <span className="poster poster--photo">
+        <img
+          src={img.src}
+          srcSet={img.srcSet}
+          sizes={sizes ?? (landscape ? '(max-width: 767px) 90vw, 340px' : '(max-width: 767px) 45vw, 220px')}
+          alt={`${title} poster`}
+          width={landscape ? 1280 : 500}
+          height={landscape ? 720 : 750}
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : undefined}
+          decoding="async"
+        />
+        {badge && <span className="poster__badge">{badge}</span>}
+      </span>
+    );
+  }
   const h = hash(title);
   const p = PALETTES[h % PALETTES.length]!;
   const comp = (h >>> 8) % 4;

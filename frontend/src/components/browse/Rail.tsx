@@ -19,7 +19,7 @@ export function Rail({ id, title, href, linkLabel = 'See all', children }: { id:
         <button type="button" className="rail__btn rail__btn--prev" aria-label={`Scroll ${title} back`} onClick={() => nudge(-1)}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
         </button>
-        <div ref={track} className="rail__track" data-lenis-prevent>
+        <div ref={track} className="rail__track">
           {children}
         </div>
         <button type="button" className="rail__btn rail__btn--next" aria-label={`Scroll ${title} forward`} onClick={() => nudge(1)}>

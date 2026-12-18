@@ -5,15 +5,17 @@ import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { prefersReducedMotion } from '@/engine';
 import { theatreCopy as copy } from '@/data/site';
+import { DEFAULT_CITY, cityPath } from '@/lib/catalog';
 import type { Theatre } from './scene';
 
 gsap.registerPlugin(ScrollTrigger);
 
 /** Chapters as progress windows [in-start, in-end, out-start, out-end]. */
 const CHAPTERS = [
-  [-1, 0, 0.12, 0.2],     // the booth: title
-  [0.5, 0.58, 0.66, 0.72], // seated
-  [0.9, 0.97, 2, 2],      // overhead: the call to action stays
+  [-1, 0, 0.1, 0.17],       // the booth: what Astrix is, with the two ways in
+  [0.2, 0.27, 0.4, 0.47],   // down the aisle: find a show
+  [0.52, 0.58, 0.7, 0.76],  // seated: choose your seat
+  [0.9, 0.97, 2, 2],        // overhead: the call to action stays
 ] as const;
 
 const fade = (p: number, [a, b, c, d]: readonly number[]) =>
@@ -24,6 +26,7 @@ export function TheatreHero() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const chapters = useRef<(HTMLDivElement | null)[]>([]);
   const cue = useRef<HTMLParagraphElement>(null);
+  const dissolve = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = section.current;
@@ -39,7 +42,7 @@ export function TheatreHero() {
     const paintOverlays = (v: number) => {
       chapters.current.forEach((node, i) => {
         if (!node) return;
-        const o = reduced ? (i === 1 ? 1 : 0) : fade(v, CHAPTERS[i]!);
+        const o = reduced ? (i === 0 ? 1 : 0) : fade(v, CHAPTERS[i]!);
         node.style.opacity = String(o);
         node.style.translate = `0 ${(1 - o) * 14}px`;
         node.style.visibility = o < 0.01 ? 'hidden' : 'visible';
@@ -48,14 +51,23 @@ export function TheatreHero() {
     };
     paintOverlays(p);
 
-    const st = reduced
-      ? null
-      : ScrollTrigger.create({
-          trigger: el,
-          start: 'top top',
-          end: 'bottom bottom',
-          onUpdate: (self) => { target = self.progress; },
-        });
+    // the room dissolves into the page: tied to the raw scroll (not the eased camera) so the stage's
+    // bottom edge is always the page colour by the time it scrolls away
+    const paintDissolve = (v: number) => {
+      if (!dissolve.current) return;
+      const t = Math.min(1, Math.max(0, (v - 0.84) / 0.14));
+      dissolve.current.style.opacity = String(t * t * (3 - 2 * t));
+    };
+    const st = ScrollTrigger.create({
+      trigger: el,
+      start: 'top top',
+      end: 'bottom bottom',
+      onUpdate: (self) => {
+        if (!reduced) target = self.progress;
+        paintDissolve(self.progress);
+      },
+    });
+    paintDissolve(st.progress);
     const io = new IntersectionObserver(([e]) => { visible = !!e?.isIntersecting; });
     io.observe(el);
 
@@ -97,7 +109,7 @@ export function TheatreHero() {
     return () => {
       disposed = true;
       gsap.ticker.remove(tick);
-      st?.kill();
+      st.kill();
       io.disconnect();
       removeEventListener('resize', onResize);
       removeEventListener('pointermove', onPointer);
@@ -110,16 +122,33 @@ export function TheatreHero() {
       <div className="theatre__stage">
         <canvas ref={canvas} className="theatre__canvas" aria-hidden="true" />
         <div className="theatre__shade" aria-hidden="true" />
+        <div ref={dissolve} className="theatre__dissolve" aria-hidden="true" />
 
         <div ref={(n) => { chapters.current[0] = n; }} className="theatre__chapter theatre__chapter--open">
           <p className="label">{copy.label}</p>
           <h1 id="theatre-title" className="theatre__title">{copy.title}</h1>
+          <p className="theatre__lede">{copy.lede}</p>
+          <div className="theatre__actions">
+            <Link className="pill pill--light" href={cityPath(DEFAULT_CITY, 'movies')}>
+              <span className="pill__fill" aria-hidden="true" />
+              <span className="pill__label">{copy.primary}</span>
+            </Link>
+            <Link className="pill pill--ghost" href={cityPath(DEFAULT_CITY, 'music')}>
+              <span className="pill__fill" aria-hidden="true" />
+              <span className="pill__label">{copy.secondary}</span>
+            </Link>
+          </div>
         </div>
-        <div ref={(n) => { chapters.current[1] = n; }} className="theatre__chapter theatre__chapter--seat" aria-hidden="true">
-          <p className="theatre__seat">{copy.seated}</p>
-        </div>
-        <div ref={(n) => { chapters.current[2] = n; }} className="theatre__chapter theatre__chapter--end">
-          <p className="theatre__end">{copy.end}</p>
+        {copy.beats.map((beat, i) => (
+          <div key={beat.step} ref={(n) => { chapters.current[i + 1] = n; }} className="theatre__chapter theatre__chapter--beat">
+            <p className="theatre__step"><span>{String(i + 1).padStart(2, '0')}</span>{beat.step}</p>
+            <h2 className="theatre__beat">{beat.title}</h2>
+            <p className="theatre__text">{beat.text}</p>
+          </div>
+        ))}
+        <div ref={(n) => { chapters.current[3] = n; }} className="theatre__chapter theatre__chapter--end">
+          <p className="theatre__step"><span>03</span>Book</p>
+          <h2 className="theatre__end">{copy.end}</h2>
           <Link className="pill pill--light" href="/#now">
             <span className="pill__fill" aria-hidden="true" />
             <span className="pill__label">{copy.cta}</span>

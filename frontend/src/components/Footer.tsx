@@ -31,6 +31,7 @@ export async function Footer() {
       <div className="footer__base">
         <span className="footer__brand">{site.name.toUpperCase()}</span>
         <span>{footer.rights}</span>
+        <a className="footer__credit" href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer">{footer.tmdb}</a>
       </div>
     </footer>
   );

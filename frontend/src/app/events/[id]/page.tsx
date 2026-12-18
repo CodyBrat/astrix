@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { getCities, getCityEvents, getEvent, getShows } from '@/lib/api';
 import { DEFAULT_CITY, categoryByKind } from '@/lib/catalog';
-import { duration, localDate } from '@/lib/format';
+import { duration, localDate, score } from '@/lib/format';
 import { serverNow } from '@/lib/now';
 import { Poster } from '@/components/browse/Poster';
 import { Showtimes, type ShowDay } from '@/components/browse/Showtimes';
@@ -47,16 +47,17 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
   );
   const cat = categoryByKind(event.kind);
   const chips = [event.language, event.certificate].filter(Boolean) as string[];
+  const rated = score(event.rating, event.vote_count);
 
   return (
     <article className="event">
       <header className="event__banner">
         <div className="event__backdrop" aria-hidden="true">
-          <Poster title={event.title} label={event.language ?? 'Film'} landscape />
+          <Poster title={event.title} label={event.language ?? 'Film'} landscape src={event.backdrop_url} sizes="100vw" />
         </div>
         <div className="event__hero">
           <div className="event__poster">
-            <Poster title={event.title} label={event.language ?? cat?.one ?? 'Event'} badge={event.certificate} priority />
+            <Poster title={event.title} label={event.language ?? cat?.one ?? 'Event'} badge={event.certificate} priority src={event.poster_url} sizes="(max-width: 767px) 40vw, 260px" />
           </div>
           <div className="event__info">
             <p className="label" data-reveal="fade" data-intro>{cat?.one ?? 'Event'}</p>
@@ -70,10 +71,23 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
               {duration(event.duration_min)}
               {event.genres.length > 0 && <> &nbsp;/&nbsp; {event.genres.join(', ')}</>}
             </p>
-            <a className="pill pill--book" href="#showtimes" data-no-transition>
-              <span className="pill__fill" aria-hidden="true" />
-              <span className="pill__label">Book tickets</span>
-            </a>
+            {rated && (
+              <p className="event__score">
+                <span aria-hidden="true">★</span> {rated.value}/10 <span>{rated.votes} on TMDB</span>
+              </p>
+            )}
+            <div className="event__actions">
+              <a className="pill pill--book" href="#showtimes" data-no-transition>
+                <span className="pill__fill" aria-hidden="true" />
+                <span className="pill__label">Book tickets</span>
+              </a>
+              {event.trailer_url && (
+                <a className="pill pill--ghost" href={event.trailer_url} target="_blank" rel="noopener noreferrer">
+                  <span className="pill__fill" aria-hidden="true" />
+                  <span className="pill__label">Watch trailer</span>
+                </a>
+              )}
+            </div>
           </div>
         </div>
       </header>

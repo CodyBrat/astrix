@@ -137,6 +137,7 @@ export async function listCities() {
 export async function listEventsInCity(citySlug: string, kind?: string) {
   const { rows } = await pool.query(
     `SELECT e.id, e.kind, e.title, e.language, e.certificate, e.genres, e.poster_url, e.duration_min,
+            e.backdrop_url, e.rating, e.vote_count, e.release_date, e.source,
             min(sh.starts_at) AS next_show_at,
             count(DISTINCT sh.id)::int AS show_count,
             count(DISTINCT v.id)::int AS venue_count,

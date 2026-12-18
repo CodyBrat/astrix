@@ -33,7 +33,7 @@ export function Showtimes({ days, today }: { days: ShowDay[]; today: string }) {
         </ul>
       </div>
 
-      <div className="dates" role="tablist" aria-label="Choose a date" data-lenis-prevent>
+      <div className="dates" role="tablist" aria-label="Choose a date">
         {days.map((d) => {
           const p = dayParts(d.date);
           const none = d.venues.length === 0;
