@@ -23,28 +23,100 @@ export async function createVenue(input: { cityId: string; name: string; address
 export interface LayoutRow {
   label: string;
   count: number;
+  /** The seat category code (see SeatCategory). Prices are set per category for each show. */
   seatType: string;
   section?: string;
   /** Seat numbers after which an aisle gap is drawn. */
   aisleAfter?: number[];
   /** Blank grid cells before seat 1 (for curved / offset rows). */
   offset?: number;
+  /** Seat numbers that are wheelchair spaces. */
+  accessible?: number[];
+  /** Seat numbers kept for a wheelchair user's companion. */
+  companion?: number[];
+  /** Couple or sofa seats sold only together, as lists of seat numbers, e.g. [[1, 2], [3, 4]]. */
+  groups?: number[][];
 }
 
-/** Creates a screen and its physical seats from a compact row description. */
-export async function createScreen(input: { venueId: string; name: string; rows: LayoutRow[] }) {
+export interface SeatCategory {
+  code: string;
+  name: string;
+  /** At most this many seats of the category in one booking. */
+  maxPerBooking?: number;
+}
+
+export interface ScreenInput {
+  venueId: string;
+  name: string;
+  rows: LayoutRow[];
+  /** Best first. Entries no row uses are ignored; seat types with no entry get a category named after the code. */
+  categories?: SeatCategory[];
+  screenPosition?: 'top' | 'bottom';
+  notes?: string;
+}
+
+const titleCase = (code: string) => code.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+
+/** Checks a layout before anything is written: seat numbers in range, groups disjoint, categories known. */
+function validateLayout(input: ScreenInput) {
+  const labels = new Set<string>();
+  for (const r of input.rows) {
+    const key = `${r.section ?? 'MAIN'}/${r.label}`;
+    if (labels.has(key)) throw badRequest(`Row ${r.label} appears twice in section ${r.section ?? 'MAIN'}`);
+    labels.add(key);
+    const inRange = (n: number) => Number.isInteger(n) && n >= 1 && n <= r.count;
+    for (const [what, list] of [['accessible', r.accessible], ['companion', r.companion], ['aisleAfter', r.aisleAfter]] as const) {
+      const bad = (list ?? []).filter((n) => !inRange(n));
+      if (bad.length) throw badRequest(`Row ${r.label}: ${what} seat ${bad.join(', ')} is not between 1 and ${r.count}`);
+    }
+    const grouped = new Set<number>();
+    for (const g of r.groups ?? []) {
+      if (g.length < 2) throw badRequest(`Row ${r.label}: a seat group needs at least 2 seats`);
+      for (const n of g) {
+        if (!inRange(n)) throw badRequest(`Row ${r.label}: group seat ${n} is not between 1 and ${r.count}`);
+        if (grouped.has(n)) throw badRequest(`Row ${r.label}: seat ${n} is in two groups`);
+        grouped.add(n);
+      }
+    }
+  }
+  const codes = new Set<string>();
+  for (const c of input.categories ?? []) {
+    if (codes.has(c.code)) throw badRequest(`Category ${c.code} is defined twice`);
+    codes.add(c.code);
+  }
+}
+
+/** Creates a screen, its seat categories and its physical seats from a compact row description. */
+export async function createScreen(input: ScreenInput) {
+  validateLayout(input);
   return tx(async (db) => {
-    const { rows } = await db.query(`INSERT INTO screens(venue_id, name) VALUES ($1, $2) RETURNING *`, [
-      input.venueId,
-      input.name,
-    ]);
+    const { rows } = await db.query(
+      `INSERT INTO screens(venue_id, name, screen_position, notes) VALUES ($1, $2, $3, $4) RETURNING *`,
+      [input.venueId, input.name, input.screenPosition ?? 'top', input.notes ?? null],
+    );
     const screen = rows[0];
 
-    const cols: { section: string[]; row: string[]; num: number[]; type: string[]; x: number[]; y: number[] } = {
-      section: [], row: [], num: [], type: [], x: [], y: [],
+    // categories: the ones given, in order, then any seat type the rows use but the list leaves out
+    const used = [...new Set(input.rows.map((r) => r.seatType))];
+    const given = (input.categories ?? []).filter((c) => used.includes(c.code));
+    const categories = [...given, ...used.filter((t) => !given.some((c) => c.code === t)).map((code) => ({ code, name: titleCase(code) }))];
+    await db.query(
+      `INSERT INTO seat_categories(screen_id, code, name, sort_order, max_per_booking)
+       SELECT $1, * FROM unnest($2::text[], $3::text[], $4::int[], $5::int[])`,
+      [screen.id, categories.map((c) => c.code), categories.map((c) => c.name), categories.map((_, i) => i),
+       categories.map((c) => ('maxPerBooking' in c ? c.maxPerBooking ?? null : null))],
+    );
+
+    const cols = {
+      section: [] as string[], row: [] as string[], num: [] as number[], type: [] as string[],
+      x: [] as number[], y: [] as number[], accessible: [] as boolean[], companion: [] as boolean[], group: [] as (string | null)[],
     };
     input.rows.forEach((r, y) => {
       const aisles = new Set(r.aisleAfter ?? []);
+      const accessible = new Set(r.accessible ?? []);
+      const companion = new Set(r.companion ?? []);
+      const groupOf = new Map<number, string>();
+      for (const g of r.groups ?? []) for (const n of g) groupOf.set(n, `${r.section ?? 'MAIN'}/${r.label}/${Math.min(...g)}`);
       let x = r.offset ?? 0;
       for (let n = 1; n <= r.count; n++) {
         cols.section.push(r.section ?? 'MAIN');
@@ -53,15 +125,42 @@ export async function createScreen(input: { venueId: string; name: string; rows:
         cols.type.push(r.seatType);
         cols.x.push(x);
         cols.y.push(y);
+        cols.accessible.push(accessible.has(n));
+        cols.companion.push(companion.has(n));
+        cols.group.push(groupOf.get(n) ?? null);
         x += aisles.has(n) ? 2 : 1;
       }
     });
     await db.query(
-      `INSERT INTO seats(screen_id, section, row_label, seat_number, seat_type, x, y)
-       SELECT $1, * FROM unnest($2::text[], $3::text[], $4::int[], $5::text[], $6::int[], $7::int[])`,
-      [screen.id, cols.section, cols.row, cols.num, cols.type, cols.x, cols.y],
+      `INSERT INTO seats(screen_id, section, row_label, seat_number, seat_type, x, y, accessible, companion, group_key)
+       SELECT $1, * FROM unnest($2::text[], $3::text[], $4::int[], $5::text[], $6::int[], $7::int[], $8::bool[], $9::bool[], $10::text[])`,
+      [screen.id, cols.section, cols.row, cols.num, cols.type, cols.x, cols.y, cols.accessible, cols.companion, cols.group],
     );
-    return { ...screen, seatCount: cols.num.length };
+    return { ...screen, seatCount: cols.num.length, categories };
+  });
+}
+
+/**
+ * Renames, reorders and sets limits on a screen's existing categories (best first). Every code must
+ * already be used by the screen's seats; codes left out keep their name and go after the listed ones.
+ */
+export async function setSeatCategories(screenId: string, categories: SeatCategory[]) {
+  return tx(async (db) => {
+    const { rows } = await db.query<{ code: string }>('SELECT code FROM seat_categories WHERE screen_id = $1 ORDER BY sort_order FOR UPDATE', [screenId]);
+    if (!rows.length) throw notFound('Screen');
+    const known = rows.map((r) => r.code);
+    const unknown = categories.filter((c) => !known.includes(c.code)).map((c) => c.code);
+    if (unknown.length) throw badRequest(`This screen has no seats of category ${unknown.join(', ')}`);
+    const order = [...categories.map((c) => c.code), ...known.filter((k) => !categories.some((c) => c.code === k))];
+    for (const [i, code] of order.entries()) {
+      const c = categories.find((x) => x.code === code);
+      await db.query(
+        `UPDATE seat_categories SET sort_order = $3,
+            name = COALESCE($4, name), max_per_booking = CASE WHEN $5::boolean THEN $6::int ELSE max_per_booking END
+          WHERE screen_id = $1 AND code = $2`,
+        [screenId, code, i, c?.name ?? null, c !== undefined, c?.maxPerBooking ?? null],
+      );
+    }
   });
 }
 

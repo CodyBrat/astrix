@@ -7,6 +7,7 @@ import { migrate } from '../db/migrate.js';
 import { redis } from '../redis.js';
 import * as catalog from '../modules/catalog/service.js';
 import type { LayoutRow } from '../modules/catalog/service.js';
+import { ARENA_CATEGORIES, CINEMA_CATEGORIES, CINEMA_NOTE, WHEELCHAIR_FRONT } from './seat-plans.js';
 
 const rows = (labels: string, count: number, seatType: string, extra: Partial<LayoutRow> = {}): LayoutRow[] =>
   [...labels].map((label) => ({ label, count, seatType, ...extra }));
@@ -39,18 +40,28 @@ async function main() {
   const audi1 = await catalog.createScreen({
     venueId: cinema.id,
     name: 'Audi 1',
+    categories: CINEMA_CATEGORIES,
+    notes: CINEMA_NOTE,
     rows: [
-      ...rows('ABCD', 16, 'standard', { aisleAfter: [4, 12] }),
+      { label: 'A', count: 16, seatType: 'standard', aisleAfter: [4, 12], ...WHEELCHAIR_FRONT },
+      ...rows('BCD', 16, 'standard', { aisleAfter: [4, 12] }),
       ...rows('EFGH', 16, 'premium', { aisleAfter: [4, 12] }),
       ...rows('JK', 10, 'recliner', { offset: 3, aisleAfter: [5] }),
     ],
   });
-  const audi2 = await catalog.createScreen({ venueId: cinema.id, name: 'Audi 2', rows: rows('ABCDEFGH', 12, 'standard', { aisleAfter: [6] }) });
+  const audi2 = await catalog.createScreen({
+    venueId: cinema.id,
+    name: 'Audi 2',
+    categories: CINEMA_CATEGORIES,
+    notes: CINEMA_NOTE,
+    rows: [{ label: 'A', count: 12, seatType: 'standard', aisleAfter: [6], ...WHEELCHAIR_FRONT }, ...rows('BCDEFGH', 12, 'standard', { aisleAfter: [6] })],
+  });
 
   const arena = await catalog.createVenue({ cityId: mumbai.id, name: 'Harbour Arena', address: 'Worli Sea Face' });
   const arenaFloor = await catalog.createScreen({
     venueId: arena.id,
     name: 'Main Stage',
+    categories: ARENA_CATEGORIES,
     rows: [
       ...rows('ABC', 30, 'vip', { section: 'FLOOR', aisleAfter: [15] }),
       ...rows('DEFGHJ', 40, 'gold', { section: 'LOWER', aisleAfter: [10, 30] }),

@@ -44,6 +44,7 @@ export async function holdSeats(input: HoldInput) {
       if (show.rows[0].status !== 'on_sale' || show.rows[0].starts_at <= new Date()) {
         throw conflict('SHOW_NOT_ON_SALE', 'This show is not open for booking');
       }
+      await checkSeatPlanRules(db, input.showId, seatIds);
 
       // Picking new seats replaces this user's previous hold on the same show (released in this
       // same transaction, so if the new hold fails the old one is kept).
@@ -162,6 +163,51 @@ export async function lockBooking(db: pg.PoolClient, id: string): Promise<Locked
     [id],
   );
   return rows[0];
+}
+
+/**
+ * The screen's own rules for a selection: no more seats of a category than it allows per booking,
+ * and couple or sofa seats only as a whole group. Seat ids not in this show are left to the claim
+ * step, which reports them as unavailable.
+ */
+async function checkSeatPlanRules(db: Db, showId: string, seatIds: number[]) {
+  const picked = await db.query<{ id: number; code: string; name: string; max: number | null; group_key: string | null; screen_id: string }>(
+    `SELECT ss.id, s.seat_type AS code, c.name, c.max_per_booking AS max, s.group_key, s.screen_id
+       FROM show_seats ss
+       JOIN seats s ON s.id = ss.seat_id
+       JOIN seat_categories c ON c.screen_id = s.screen_id AND c.code = s.seat_type
+      WHERE ss.show_id = $1 AND ss.id = ANY($2::bigint[])`,
+    [showId, seatIds],
+  );
+
+  const perCategory = new Map<string, { name: string; max: number | null; n: number }>();
+  for (const r of picked.rows) {
+    const c = perCategory.get(r.code) ?? { name: r.name, max: r.max, n: 0 };
+    c.n++;
+    perCategory.set(r.code, c);
+  }
+  for (const [code, c] of perCategory) {
+    if (c.max != null && c.n > c.max) {
+      throw new AppError(400, 'CATEGORY_LIMIT', `You can book at most ${c.max} ${c.name} seat${c.max === 1 ? '' : 's'} at a time`, {
+        category: code, max: c.max,
+      });
+    }
+  }
+
+  const groups = [...new Set(picked.rows.map((r) => r.group_key).filter((g): g is string => g !== null))];
+  if (!groups.length) return;
+  const members = await db.query<{ id: number; group_key: string }>(
+    `SELECT ss.id, s.group_key FROM show_seats ss JOIN seats s ON s.id = ss.seat_id
+      WHERE ss.show_id = $1 AND s.screen_id = $2 AND s.group_key = ANY($3::text[])`,
+    [showId, picked.rows[0]!.screen_id, groups],
+  );
+  const chosen = new Set(seatIds);
+  const missing = members.rows.filter((m) => !chosen.has(m.id)).map((m) => m.id);
+  if (missing.length) {
+    throw new AppError(400, 'INCOMPLETE_GROUP', 'Couple and sofa seats are booked together. Pick every seat in the group.', {
+      missingSeatIds: missing.sort((a, b) => a - b),
+    });
+  }
 }
 
 /** Returns seats still held by this booking to the pool. Seats someone else re-claimed are untouched. */

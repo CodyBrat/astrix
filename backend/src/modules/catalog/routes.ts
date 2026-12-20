@@ -67,10 +67,19 @@ export async function catalogAdminRoutes(app: FastifyInstance) {
               section: z.string().optional(),
               aisleAfter: z.array(z.number().int().positive()).optional(),
               offset: z.number().int().min(0).optional(),
+              accessible: z.array(z.number().int().positive()).optional(),
+              companion: z.array(z.number().int().positive()).optional(),
+              groups: z.array(z.array(z.number().int().positive()).min(2).max(10)).optional(),
             }),
           )
           .min(1)
           .max(500),
+        categories: z
+          .array(z.object({ code: z.string().min(1), name: z.string().min(1).max(60), maxPerBooking: z.number().int().positive().optional() }))
+          .max(20)
+          .optional(),
+        screenPosition: z.enum(['top', 'bottom']).optional(),
+        notes: z.string().max(500).optional(),
       }),
       req.body,
     );

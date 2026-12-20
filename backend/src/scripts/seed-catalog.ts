@@ -9,7 +9,8 @@ import { pool } from '../db/pool.js';
 import { migrate } from '../db/migrate.js';
 import { redis } from '../redis.js';
 import * as catalog from '../modules/catalog/service.js';
-import type { LayoutRow } from '../modules/catalog/service.js';
+import type { LayoutRow, SeatCategory } from '../modules/catalog/service.js';
+import { ARENA_CATEGORIES, CINEMA_CATEGORIES, CINEMA_NOTE, COMEDY_CATEGORIES, PLAYHOUSE_CATEGORIES, STADIUM_CATEGORIES, WHEELCHAIR_FRONT } from './seat-plans.js';
 
 type Kind = 'movie' | 'concert' | 'play' | 'sport' | 'comedy';
 interface EventSpec {
@@ -44,10 +45,26 @@ async function venue(city: string, name: string, address: string): Promise<strin
   return (await catalog.createVenue({ cityId: city, name, address })).id;
 }
 
-async function screen(venueId: string, name: string, layout: LayoutRow[]): Promise<string> {
+/**
+ * A screen with its seat plan. An existing screen keeps its seats (shows and bookings point at them)
+ * but gets the plan's category names, limits, note and accessible seats.
+ */
+async function screen(venueId: string, name: string, layout: LayoutRow[], categories: SeatCategory[], notes?: string): Promise<string> {
   const found = await pool.query<{ id: string }>('SELECT id FROM screens WHERE venue_id = $1 AND name = $2', [venueId, name]);
-  if (found.rows[0]) return found.rows[0].id;
-  return (await catalog.createScreen({ venueId, name, rows: layout })).id;
+  if (!found.rows[0]) return (await catalog.createScreen({ venueId, name, rows: layout, categories, notes })).id;
+  const id = found.rows[0].id;
+  const used = new Set(layout.map((r) => r.seatType));
+  await catalog.setSeatCategories(id, categories.filter((c) => used.has(c.code)));
+  await pool.query('UPDATE screens SET notes = $2 WHERE id = $1', [id, notes ?? null]);
+  for (const r of layout) {
+    if (!r.accessible?.length && !r.companion?.length) continue;
+    await pool.query(
+      `UPDATE seats SET accessible = seat_number = ANY($4::int[]), companion = seat_number = ANY($5::int[])
+        WHERE screen_id = $1 AND section = $2 AND row_label = $3`,
+      [id, r.section ?? 'MAIN', r.label, r.accessible ?? [], r.companion ?? []],
+    );
+  }
+  return id;
 }
 
 async function event(spec: EventSpec): Promise<{ id: string; durationMin: number }> {
@@ -113,12 +130,24 @@ async function main() {
   const lowerParel = await venue(mumbai, 'Astrix Cinemas, Lower Parel', 'Senapati Bapat Marg');
   const andheri = await venue(mumbai, 'Astrix Cinemas, Andheri', 'Link Road, Andheri West');
   const indiranagar = await venue(bengaluru, 'Astrix Cinemas, Indiranagar', '100 Feet Road');
-  const bigRoom = [...rows('ABCD', 16, 'standard', { aisleAfter: [4, 12] }), ...rows('EFGH', 16, 'premium', { aisleAfter: [4, 12] }), ...rows('JK', 10, 'recliner', { offset: 3, aisleAfter: [5] })];
-  const midRoom = [...rows('ABCDEF', 14, 'standard', { aisleAfter: [7] }), ...rows('GH', 14, 'premium', { aisleAfter: [7] })];
-  const lp3 = await screen(lowerParel, 'Audi 3', midRoom);
-  const an1 = await screen(andheri, 'Audi 1', bigRoom);
-  const an2 = await screen(andheri, 'Audi 2', midRoom);
-  const in1 = await screen(indiranagar, 'Audi 1', bigRoom);
+  const bigRoom = [
+    { label: 'A', count: 16, seatType: 'standard', aisleAfter: [4, 12], ...WHEELCHAIR_FRONT },
+    ...rows('BCD', 16, 'standard', { aisleAfter: [4, 12] }),
+    ...rows('EFGH', 16, 'premium', { aisleAfter: [4, 12] }),
+    ...rows('JK', 10, 'recliner', { offset: 3, aisleAfter: [5] }),
+  ];
+  const midRoom = [
+    { label: 'A', count: 14, seatType: 'standard', aisleAfter: [7], ...WHEELCHAIR_FRONT },
+    ...rows('BCDEF', 14, 'standard', { aisleAfter: [7] }),
+    ...rows('GH', 14, 'premium', { aisleAfter: [7] }),
+  ];
+  // Lower Parel's Audi 1 and 2 come from db:seed; this gives them the same plan details
+  await screen(lowerParel, 'Audi 1', bigRoom, CINEMA_CATEGORIES, CINEMA_NOTE);
+  await screen(lowerParel, 'Audi 2', [{ label: 'A', count: 12, seatType: 'standard', ...WHEELCHAIR_FRONT }], CINEMA_CATEGORIES, CINEMA_NOTE);
+  const lp3 = await screen(lowerParel, 'Audi 3', midRoom, CINEMA_CATEGORIES, CINEMA_NOTE);
+  const an1 = await screen(andheri, 'Audi 1', bigRoom, CINEMA_CATEGORIES, CINEMA_NOTE);
+  const an2 = await screen(andheri, 'Audi 2', midRoom, CINEMA_CATEGORIES, CINEMA_NOTE);
+  const in1 = await screen(indiranagar, 'Audi 1', bigRoom, CINEMA_CATEGORIES, CINEMA_NOTE);
 
   const films = await Promise.all(MOVIES.map(event));
   const [dabba, northbound, saffron, ninth, iron, lighthouse, innings] = films as [
@@ -136,16 +165,17 @@ async function main() {
   // ── live venues ──
   const arena = await venue(mumbai, 'Harbour Arena', 'Worli Sea Face');
   const arenaScreen = (await pool.query<{ id: string }>('SELECT id FROM screens WHERE venue_id = $1 LIMIT 1', [arena])).rows[0]!.id;
+  await catalog.setSeatCategories(arenaScreen, ARENA_CATEGORIES); // created by db:seed
   const loft = await venue(mumbai, 'The Loft, Bandra', 'Hill Road, Bandra West');
-  const loftRoom = await screen(loft, 'Main Room', [...rows('AB', 12, 'front'), ...rows('CDEFG', 14, 'standard')]);
+  const loftRoom = await screen(loft, 'Main Room', [...rows('AB', 12, 'front'), ...rows('CDEFG', 14, 'standard')], COMEDY_CATEGORIES);
   const playhouse = await venue(mumbai, 'Juhu Playhouse', 'Juhu Church Road');
-  const playRoom = await screen(playhouse, 'Main Stage', [...rows('ABCDEFGH', 20, 'stalls', { aisleAfter: [10] }), ...rows('JKLM', 22, 'balcony', { section: 'BALCONY', aisleAfter: [11] })]);
+  const playRoom = await screen(playhouse, 'Main Stage', [...rows('ABCDEFGH', 20, 'stalls', { aisleAfter: [10] }), ...rows('JKLM', 22, 'balcony', { section: 'BALCONY', aisleAfter: [11] })], PLAYHOUSE_CATEGORIES);
   const stadium = await venue(mumbai, 'Bayview Stadium', 'Marine Lines');
   const stand = await screen(stadium, 'Main Bowl', [
     ...rows('ABCD', 30, 'pavilion', { section: 'PAVILION', aisleAfter: [15] }),
     ...rows('EFGHJK', 40, 'east', { section: 'EAST', aisleAfter: [10, 30] }),
     ...rows('LMNPQR', 40, 'west', { section: 'WEST', aisleAfter: [10, 30] }),
-  ]);
+  ], STADIUM_CATEGORIES);
   const room: Record<string, string> = { 'Harbour Arena': arenaScreen, 'The Loft, Bandra': loftRoom, 'Juhu Playhouse': playRoom, 'Bayview Stadium': stand };
 
   for (const live of LIVE) {
