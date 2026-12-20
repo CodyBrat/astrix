@@ -5,6 +5,7 @@ import { pool } from '../src/db/pool.js';
 import { redis } from '../src/redis.js';
 import * as catalog from '../src/modules/catalog/service.js';
 import { holdSeats } from '../src/modules/booking/service.js';
+import { getSeatMap } from '../src/modules/inventory/service.js';
 import { createUser, ensureDb, errCode } from './helpers.js';
 
 beforeAll(ensureDb);
@@ -145,5 +146,69 @@ describe('holding seats under the screen rules', () => {
     expect(couple.status).toBe('pending_payment');
     const sofa = await holdSeats({ userId: user, showId, seatIds: [seat('D', 3), seat('D', 4), seat('D', 5), seat('D', 6)] });
     expect(sofa.status).toBe('pending_payment');
+  });
+});
+
+describe('the seat map', () => {
+  it('carries the plan: screen settings, categories with prices and limits, grid, rows, sections and seat flags', async () => {
+    const { showId, seat } = await premiumScreen();
+    await redis.flushdb();
+    const map = await getSeatMap(showId);
+
+    expect(map.show.screen).toMatchObject({ name: 'Audi 1', position: 'top', notes: 'Wheelchair spaces are at the end of row A.' });
+    expect(map.categories.map((c) => [c.code, c.name, c.maxPerBooking, c.minPricePaise, c.seatsTotal, c.seatsAvailable, c.availability])).toEqual([
+      ['sofa', 'Sofa Rows', null, 45_000, 6, 6, 'available'],
+      ['recliner', 'Recliner Rows', 2, 60_000, 4, 4, 'available'],
+      ['classic', 'Classic', null, 20_000, 16, 16, 'available'],
+    ]);
+    // row B has an aisle after seat 4, so it is one cell wider than its 8 seats
+    expect(map.grid).toEqual({ columns: 9, rows: 4 });
+    expect(map.rows.map((r) => r.label)).toEqual(['A', 'B', 'C', 'D']);
+    expect(map.sections).toEqual([{ name: 'MAIN', fromY: 0, toY: 3 }]);
+
+    const byId = new Map(map.seats.map((s) => [s.id, s]));
+    expect(byId.get(seat('A', 7))).toMatchObject({ accessible: true, companion: false, groupKey: null });
+    expect(byId.get(seat('A', 6))).toMatchObject({ accessible: false, companion: true });
+    expect(byId.get(seat('D', 4))).toMatchObject({ type: 'sofa', groupKey: 'MAIN/D/3' });
+    expect(byId.get(seat('B', 5))!.x).toBe(5); // the aisle gap: seat 5 sits in column 5, not 4
+  });
+
+  it('category availability follows holds: filling fast, then sold out, and the cache refreshes on change', async () => {
+    const { showId, seat } = await premiumScreen();
+    const user = await createUser();
+    await getSeatMap(showId); // warm the cache
+
+    await holdSeats({ userId: user, showId, seatIds: [seat('D', 3), seat('D', 4), seat('D', 5), seat('D', 6)] });
+    const filling = (await getSeatMap(showId)).categories.find((c) => c.code === 'sofa')!;
+    expect(filling).toMatchObject({ seatsAvailable: 2, availability: 'available' }); // 2 of 6 left is a third
+
+    const other = await createUser();
+    await holdSeats({ userId: other, showId, seatIds: [seat('D', 1), seat('D', 2)] });
+    const sold = (await getSeatMap(showId)).categories.find((c) => c.code === 'sofa')!;
+    expect(sold).toMatchObject({ seatsAvailable: 0, availability: 'sold_out' });
+
+    const classic = (await getSeatMap(showId)).categories.find((c) => c.code === 'classic')!;
+    expect(classic.availability).toBe('available');
+  });
+
+  it('reports multi-section halls in grid order', async () => {
+    const v = await venue();
+    const screen = await catalog.createScreen({
+      venueId: v.id,
+      name: 'Main Stage',
+      screenPosition: 'top',
+      categories: [{ code: 'stalls', name: 'Stalls' }, { code: 'balcony', name: 'Balcony' }],
+      rows: [
+        { label: 'A', count: 10, seatType: 'stalls' },
+        { label: 'B', count: 10, seatType: 'stalls' },
+        { label: 'A', count: 12, seatType: 'balcony', section: 'BALCONY' },
+      ],
+    });
+    const event = await catalog.createEvent({ kind: 'play', title: `Play ${randomUUID().slice(0, 8)}`, durationMin: 100 });
+    const show = await catalog.createShow({ eventId: event.id, screenId: screen.id, startsAt: new Date(Date.now() + 86_400_000), prices: { stalls: 50_000, balcony: 30_000 } });
+    const map = await getSeatMap(show.id);
+    expect(map.sections).toEqual([{ name: 'MAIN', fromY: 0, toY: 1 }, { name: 'BALCONY', fromY: 2, toY: 2 }]);
+    expect(map.rows).toEqual([{ label: 'A', section: 'MAIN', y: 0 }, { label: 'B', section: 'MAIN', y: 1 }, { label: 'A', section: 'BALCONY', y: 2 }]);
+    expect(map.grid).toEqual({ columns: 12, rows: 3 });
   });
 });

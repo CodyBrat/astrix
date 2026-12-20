@@ -110,7 +110,7 @@ map screen never knows the difference.
 1. **Schema** *(done: migration `003_seat_plan.sql`)*: categories per screen (code, name, order, ticket limit), seat attributes
    (wheelchair, companion, group), screen settings (screen position, notes), plus a migration
    that turns today's seat types into categories so existing screens keep working.
-2. **Map API:** one endpoint returning a show's full map in the shared format, with live seat states
+2. **Map API** *(done: `GET /v1/shows/:id/seats` now returns screen settings, `grid`, `rows`, `sections`, `categories` with live availability, and seat flags)*: one endpoint returning a show's full map in the shared format, with live seat states
    and availability per category.
 3. **Seat map screen:** quantity, then category, then seats, then the existing hold and booking API.
 4. **Hall designer:** a screen for drawing a layout once, replacing hand-written seed layouts.
