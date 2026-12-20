@@ -2,6 +2,7 @@ import 'server-only';
 import { cacheLife } from 'next/cache';
 
 import * as standalone from './standalone';
+import type { SeatMap } from './seatmap';
 
 /**
  * Where the site's data comes from.
@@ -10,6 +11,9 @@ import * as standalone from './standalone';
  *   TMDB (TMDB_API_KEY, server-only) and cinemas, live events and showtimes from a sample catalogue.
  */
 const API = process.env.ASTRIX_API_URL?.trim().replace(/\/$/, '') || null;
+/** Sent on the server's own reads so the backend does not rate-limit page rendering as one client. */
+const INTERNAL = process.env.ASTRIX_INTERNAL_KEY?.trim();
+const readHeaders: Record<string, string> = { accept: 'application/json', ...(INTERNAL ? { 'x-astrix-internal': INTERNAL } : {}) };
 
 export type EventKind = 'movie' | 'concert' | 'play' | 'sport' | 'comedy' | 'other';
 
@@ -66,7 +70,7 @@ export interface VenueShows {
 
 async function get<T>(path: string): Promise<T | null> {
   try {
-    const res = await fetch(`${API}/v1${path}`, { headers: { accept: 'application/json' } });
+    const res = await fetch(`${API}/v1${path}`, { headers: readHeaders });
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {
@@ -104,3 +108,21 @@ export async function getShows(eventId: string, citySlug: string, date: string):
   return (await get<VenueShows[]>(`/events/${eventId}/shows?city=${encodeURIComponent(citySlug)}&date=${date}`)) ?? [];
 }
 
+
+/** True when an Astrix backend is configured: seats can be held and booked. */
+export const bookingEnabled = API !== null;
+
+/**
+ * A show's seat map, read fresh on every call (seat states change by the second, so it is never
+ * cached here; the backend keeps its own 2 s cache). Null when the show does not exist.
+ */
+export async function getSeatMap(showId: string): Promise<SeatMap | null> {
+  if (!API) return standalone.getSeatMap(showId);
+  if (!/^[0-9a-f-]{36}$/i.test(showId)) return null;
+  try {
+    const res = await fetch(`${API}/v1/shows/${showId}/seats`, { headers: readHeaders, cache: 'no-store' });
+    return res.ok ? ((await res.json()) as SeatMap) : null;
+  } catch {
+    return null;
+  }
+}

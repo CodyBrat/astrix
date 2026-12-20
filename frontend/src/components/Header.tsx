@@ -1,8 +1,11 @@
 'use client';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { CATEGORIES, DEFAULT_CITY, cityPath, eventPath, type SearchItem } from '@/lib/catalog';
+import { GlassButtonGroup, GlassButtonGroupItem } from '@/components/liquid-glass';
+import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from '@/components/liquid-glass/glass-dropdown-menu';
+import { GlassSearch, type GlassSearchLayer } from '@/components/liquid-glass/glass-search';
 import { Asterisk } from './Asterisk';
 
 export interface HeaderCity {
@@ -15,7 +18,7 @@ type GlyphName = 'movies' | 'music' | 'comedy' | 'theatre' | 'sports' | 'search'
 
 function Glyph({ name }: { name: GlyphName }) {
   return (
-    <svg className="dock__glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+    <svg className="navg__glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       {name === 'movies' && (
         <>
           <path d="M2.5 6.2V4.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1.7a1.8 1.8 0 0 0 0 3.6v1.7a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V9.8a1.8 1.8 0 0 0 0-3.6Z" />
@@ -80,10 +83,21 @@ function useDismiss(open: boolean, ref: React.RefObject<HTMLElement | null>, clo
 }
 
 /**
- * The floating dock: glass capsule, pale asterisk tile, and the categories as glyph pills that
- * flood with paper. Search and the city picker open panels that hang below the capsule.
+ * The navbar in Liquid Glass: the mark stands apart, the five categories share one body of glass,
+ * and search and the city sit beside them. Search opens a glass field whose layers (films, live
+ * events) bud off as droplets while it waits; the city is a dropdown that swells out of its button.
  */
+const NARROW = '(max-width: 640px)';
+const watchNarrow = (change: () => void) => {
+  const q = matchMedia(NARROW);
+  q.addEventListener('change', change);
+  return () => q.removeEventListener('change', change);
+};
+
 export function Header({ cities, index }: { cities: HeaderCity[]; index: SearchItem[] }) {
+  // phones: the small glass (32 px) so the mark, five categories, search and city fit in 390 px
+  const narrow = useSyncExternalStore(watchNarrow, () => matchMedia(NARROW).matches, () => false);
+  const size = narrow ? 'sm' : 'md';
   const pathname = usePathname();
   const router = useRouter();
   const segs = pathname.split('/').filter(Boolean);
@@ -92,126 +106,90 @@ export function Header({ cities, index }: { cities: HeaderCity[]; index: SearchI
   const activeCategory = CATEGORIES.find((c) => segs.includes(c.slug))?.slug;
 
   const wrap = useRef<HTMLDivElement>(null);
-  const [panel, setPanel] = useState<'search' | 'city' | null>(null);
-  const close = useMemo(() => () => setPanel(null), []);
-  useDismiss(panel !== null, wrap, close);
-  useEffect(() => { setPanel(null); }, [pathname]);
+  const [searching, setSearching] = useState(false);
+  const close = useCallback(() => setSearching(false), []);
+  useDismiss(searching, wrap, close);
+  useEffect(() => { setSearching(false); }, [pathname]);
+  // the field takes the keyboard as soon as it arrives
+  useEffect(() => {
+    if (!searching) return;
+    const t = setTimeout(() => wrap.current?.querySelector<HTMLInputElement>('.navg__search input')?.focus(), 60);
+    return () => clearTimeout(t);
+  }, [searching]);
 
-  // ── search ──
-  const [q, setQ] = useState('');
-  const [cursor, setCursor] = useState(0);
-  const input = useRef<HTMLInputElement>(null);
-  const listId = useId();
-  useEffect(() => { if (panel === 'search') input.current?.focus(); }, [panel]);
-  const results = useMemo(() => {
-    const term = q.trim().toLowerCase();
-    if (!term) return [];
-    const seen = new Set<string>();
-    return index
-      .filter((i) => i.title.toLowerCase().includes(term) || i.meta.toLowerCase().includes(term))
-      .sort((a, b) => Number(b.city === citySlug) - Number(a.city === citySlug))
-      .filter((i) => (seen.has(i.id) ? false : (seen.add(i.id), true)))
-      .slice(0, 8);
-  }, [q, index, citySlug]);
-  const go = (item: SearchItem) => {
-    setPanel(null);
-    setQ('');
-    router.push(eventPath(item.id));
-  };
+  // one entry per event (this city's first), split into the two layers people think in
+  const layers = useMemo<GlassSearchLayer[]>(() => {
+    const seen = new Map<string, SearchItem>();
+    for (const i of [...index].sort((a, b) => Number(b.city === citySlug) - Number(a.city === citySlug))) if (!seen.has(i.id)) seen.set(i.id, i);
+    const all = [...seen.values()];
+    const item = (i: SearchItem) => ({ value: i.id, label: i.title, description: i.meta, keywords: [i.kind] });
+    return [
+      { value: 'movies', label: 'Movies', icon: <Glyph name="movies" />, items: all.filter((i) => i.kind === 'movie').map(item) },
+      { value: 'live', label: 'Live events', icon: <Glyph name="music" />, items: all.filter((i) => i.kind !== 'movie').map(item) },
+    ];
+  }, [index, citySlug]);
 
   return (
     <div className="dock-wrap" ref={wrap}>
-      <nav className="dock" aria-label="Primary">
-        <Link className="dock__item dock__mark" href={cityPath(citySlug)} aria-label="Astrix home">
-          <Asterisk />
-        </Link>
-        {CATEGORIES.map((c) => (
-          <Link key={c.slug} className="dock__item" href={cityPath(citySlug, c.slug)} aria-current={activeCategory === c.slug ? 'page' : undefined}>
-            <span className="dock__fill" aria-hidden="true" />
-            <Glyph name={c.slug} />
-            <span className="dock__label">{c.label}</span>
-          </Link>
-        ))}
-        <button
-          type="button"
-          className="dock__item"
-          aria-label="Search"
-          aria-expanded={panel === 'search'}
-          onClick={() => setPanel((p) => (p === 'search' ? null : 'search'))}
-        >
-          <span className="dock__fill" aria-hidden="true" />
-          <Glyph name="search" />
-        </button>
-        <button
-          type="button"
-          className="dock__item dock__item--enter"
-          aria-label={`City: ${city.name}. Change city`}
-          aria-expanded={panel === 'city'}
-          onClick={() => setPanel((p) => (p === 'city' ? null : 'city'))}
-        >
-          <span className="dock__fill" aria-hidden="true" />
-          <Glyph name="pin" />
-          <span className="dock__label">{city.name}</span>
-        </button>
+      <nav className="navg" aria-label="Primary">
+        <GlassButtonGroup size={size}>
+          <GlassButtonGroup size={size} material="tinted" className="navg__mark bg-[#eef1e7] text-[#23261f]">
+            <GlassButtonGroupItem asChild>
+              <Link href={cityPath(citySlug)} aria-label="Astrix home"><Asterisk /></Link>
+            </GlassButtonGroupItem>
+          </GlassButtonGroup>
+
+          <GlassButtonGroup size={size} material="clear" tint={0.35} aria-label="Categories">
+            {CATEGORIES.map((c) => (
+              <GlassButtonGroupItem key={c.slug} asChild className={activeCategory === c.slug ? 'navg__item is-current' : 'navg__item'}>
+                <Link href={cityPath(citySlug, c.slug)} aria-current={activeCategory === c.slug ? 'page' : undefined}>
+                  <Glyph name={c.slug as GlyphName} />
+                  <span className="navg__label">{c.label}</span>
+                </Link>
+              </GlassButtonGroupItem>
+            ))}
+          </GlassButtonGroup>
+
+          <GlassButtonGroup size={size} material="clear" tint={0.35}>
+            <GlassButtonGroupItem reveal="Search" aria-expanded={searching} onClick={() => setSearching((v) => !v)}>
+              <Glyph name="search" />
+            </GlassButtonGroupItem>
+          </GlassButtonGroup>
+
+          <GlassDropdownMenu>
+            <GlassButtonGroup size={size} material="clear" tint={0.35}>
+              <GlassDropdownMenuTrigger asChild>
+                <GlassButtonGroupItem className="navg__item" aria-label={`City: ${city.name}. Change city`}>
+                  <Glyph name="pin" />
+                  <span className="navg__label">{city.name}</span>
+                </GlassButtonGroupItem>
+              </GlassDropdownMenuTrigger>
+            </GlassButtonGroup>
+            <GlassDropdownMenuContent>
+              {cities.map((c) => (
+                <GlassDropdownMenuItem key={c.slug} onSelect={() => router.push(cityPath(c.slug))}>
+                  <span className="navg__city">{c.name}</span>
+                  <span className="navg__count">{c.slug === citySlug ? 'Current' : c.count ? `${c.count} on sale` : 'Soon'}</span>
+                </GlassDropdownMenuItem>
+              ))}
+            </GlassDropdownMenuContent>
+          </GlassDropdownMenu>
+        </GlassButtonGroup>
       </nav>
 
-      {panel === 'search' && (
-        <div className="dock-panel dock-panel--search" role="search">
-          <div className="search">
-            <svg className="search__icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.4" /><path d="m10.4 10.4 3.2 3.2" /></svg>
-            <input
-              ref={input}
-              className="search__input"
-              type="search"
-              placeholder="Search films, gigs and more"
-              aria-label="Search events"
-              role="combobox"
-              aria-expanded={results.length > 0}
-              aria-controls={listId}
-              aria-autocomplete="list"
-              aria-activedescendant={results[cursor] ? `${listId}-${cursor}` : undefined}
-              value={q}
-              onChange={(e) => { setQ(e.target.value); setCursor(0); }}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => Math.min(c + 1, results.length - 1)); }
-                else if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => Math.max(c - 1, 0)); }
-                else if (e.key === 'Enter' && results[cursor]) { e.preventDefault(); go(results[cursor]!); }
-              }}
-            />
-          </div>
-          {q.trim() && (
-            <ul id={listId} className="search__list" role="listbox">
-              {results.length === 0 && <li className="search__empty">Nothing matches &ldquo;{q.trim()}&rdquo;</li>}
-              {results.map((r, i) => (
-                <li
-                  key={r.id}
-                  id={`${listId}-${i}`}
-                  role="option"
-                  aria-selected={i === cursor}
-                  className="search__item"
-                  onMouseDown={(e) => { e.preventDefault(); go(r); }}
-                  onMouseEnter={() => setCursor(i)}
-                >
-                  <span className="search__title">{r.title}</span>
-                  <span className="search__meta">{r.meta}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+      {searching && (
+        <div className="navg__search" role="search">
+          <GlassSearch
+            arrive
+            label="Search films, gigs and more"
+            placeholder="Search films, gigs and more"
+            layers={layers}
+            layersAfter={900}
+            empty="Nothing matches that yet."
+            className="w-full"
+            onAction={(item) => { setSearching(false); router.push(eventPath(item.value)); }}
+          />
         </div>
-      )}
-
-      {panel === 'city' && (
-        <ul className="dock-panel dock-panel--city">
-          {cities.map((c) => (
-            <li key={c.slug}>
-              <Link className="city__item" href={cityPath(c.slug)} aria-current={c.slug === citySlug ? 'true' : undefined}>
-                <span>{c.name}</span>
-                <span className="city__count">{c.count ? `${c.count} on sale` : 'Soon'}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
       )}
     </div>
   );

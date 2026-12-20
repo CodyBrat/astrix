@@ -15,6 +15,9 @@ const schema = z.object({
   MAX_SEATS_PER_BOOKING: z.coerce.number().int().positive().default(10),
   CONVENIENCE_FEE_PAISE_PER_SEAT: z.coerce.number().int().nonnegative().default(3000),
   DB_POOL_SIZE: z.coerce.number().int().positive().default(20),
+  // Shared with the website's server: its catalogue and seat-map reads carry this in
+  // x-astrix-internal and skip the per-address rate limit (they all come from one address).
+  INTERNAL_API_KEY: z.string().optional().transform((v) => (v && v.trim().length >= 32 ? v.trim() : undefined)),
   // TMDB v3 API key or v4 read access token; only the film import script needs it.
   TMDB_API_KEY: z.string().optional().transform((v) => v?.trim() || undefined),
 });

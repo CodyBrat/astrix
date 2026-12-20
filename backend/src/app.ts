@@ -3,6 +3,16 @@ import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
 import rateLimit from '@fastify/rate-limit';
 import { config, isProd } from './config.js';
+import { timingSafeEqual } from 'node:crypto';
+
+/** True when a request carries the website server's key (constant-time compare). */
+function isInternal(header: string | string[] | undefined): boolean {
+  const key = config.INTERNAL_API_KEY;
+  if (!key || typeof header !== 'string') return false;
+  const a = Buffer.from(header);
+  const b = Buffer.from(key);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 import { redis } from './redis.js';
 import { pool } from './db/pool.js';
 import { AppError, forbidden, unauthorized } from './lib/errors.js';
@@ -42,6 +52,8 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
     timeWindow: '1 minute',
     redis,
     nameSpace: 'rl:',
+    // the website's own server (rendering pages for everyone) is not one noisy client
+    allowList: (req) => isInternal(req.headers['x-astrix-internal']),
     keyGenerator: (req) => {
       // Per user when signed in, else per IP.
       const auth = req.headers.authorization;

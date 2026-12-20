@@ -6,6 +6,10 @@ import { duration, localDate, score } from '@/lib/format';
 import { serverNow } from '@/lib/now';
 import { Poster } from '@/components/browse/Poster';
 import { Showtimes, type ShowDay } from '@/components/browse/Showtimes';
+import { EventActions } from '@/components/event/EventActions';
+import { GoodToKnow } from '@/components/event/GoodToKnow';
+import { GlassBadge } from '@/components/liquid-glass';
+import { site } from '@/data/site';
 
 const DAYS = 7;
 const NONE = '00000000-0000-0000-0000-000000000000';
@@ -60,7 +64,12 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
             <Poster title={event.title} label={event.language ?? cat?.one ?? 'Event'} badge={event.certificate} priority src={event.poster_url} sizes="(max-width: 767px) 40vw, 260px" />
           </div>
           <div className="event__info">
-            <p className="label" data-reveal="fade" data-intro>{cat?.one ?? 'Event'}</p>
+            <div className="event__kicker">
+              <p className="label" data-reveal="fade" data-intro>{cat?.one ?? 'Event'}</p>
+              <GlassBadge className="w-[190px] bg-[#c9de7e] text-[#23261f]" dotColor="#4f6a2a" speed={0.25}>
+                {event.kind === 'movie' ? 'Now showing' : 'On sale'}
+              </GlassBadge>
+            </div>
             <h1 className="event__title" data-split="lines" data-intro>{event.title}</h1>
             {chips.length > 0 && (
               <ul className="event__chips" aria-label="Language and certificate">
@@ -76,18 +85,7 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
                 <span aria-hidden="true">★</span> {rated.value}/10 <span>{rated.votes} on TMDB</span>
               </p>
             )}
-            <div className="event__actions">
-              <a className="pill pill--book" href="#showtimes" data-no-transition>
-                <span className="pill__fill" aria-hidden="true" />
-                <span className="pill__label">Book tickets</span>
-              </a>
-              {event.trailer_url && (
-                <a className="pill pill--ghost" href={event.trailer_url} target="_blank" rel="noopener noreferrer">
-                  <span className="pill__fill" aria-hidden="true" />
-                  <span className="pill__label">Watch trailer</span>
-                </a>
-              )}
-            </div>
+            <EventActions title={event.title} trailerUrl={event.trailer_url} />
           </div>
         </div>
       </header>
@@ -100,6 +98,8 @@ export default async function EventPage({ params }: PageProps<'/events/[id]'>) {
       )}
 
       <Showtimes days={days} today={dates[0]!} />
+
+      <GoodToKnow holdMinutes={site.holdMinutes} feeRupees={site.feePaise / 100} />
     </article>
   );
 }

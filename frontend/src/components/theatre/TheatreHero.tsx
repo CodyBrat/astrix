@@ -5,6 +5,7 @@ import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { prefersReducedMotion } from '@/engine';
 import { theatreCopy as copy } from '@/data/site';
+import { GlassButton } from '@/components/liquid-glass';
 import { DEFAULT_CITY, cityPath } from '@/lib/catalog';
 import type { Theatre } from './scene';
 
@@ -129,14 +130,12 @@ export function TheatreHero() {
           <h1 id="theatre-title" className="theatre__title">{copy.title}</h1>
           <p className="theatre__lede">{copy.lede}</p>
           <div className="theatre__actions">
-            <Link className="pill pill--light" href={cityPath(DEFAULT_CITY, 'movies')}>
-              <span className="pill__fill" aria-hidden="true" />
-              <span className="pill__label">{copy.primary}</span>
-            </Link>
-            <Link className="pill pill--ghost" href={cityPath(DEFAULT_CITY, 'music')}>
-              <span className="pill__fill" aria-hidden="true" />
-              <span className="pill__label">{copy.secondary}</span>
-            </Link>
+            <GlassButton asChild material="tinted" size="lg" className="bg-[#f2f3ef] text-[#23261f]">
+              <Link href={cityPath(DEFAULT_CITY, 'movies')}>{copy.primary}</Link>
+            </GlassButton>
+            <GlassButton asChild size="lg">
+              <Link href={cityPath(DEFAULT_CITY, 'music')}>{copy.secondary}</Link>
+            </GlassButton>
           </div>
         </div>
         {copy.beats.map((beat, i) => (
@@ -149,10 +148,9 @@ export function TheatreHero() {
         <div ref={(n) => { chapters.current[3] = n; }} className="theatre__chapter theatre__chapter--end">
           <p className="theatre__step"><span>03</span>Book</p>
           <h2 className="theatre__end">{copy.end}</h2>
-          <Link className="pill pill--light" href="/#now">
-            <span className="pill__fill" aria-hidden="true" />
-            <span className="pill__label">{copy.cta}</span>
-          </Link>
+          <GlassButton asChild material="tinted" size="lg" className="bg-[#f2f3ef] text-[#23261f]">
+            <Link href="/#now">{copy.cta}</Link>
+          </GlassButton>
         </div>
 
         <p ref={cue} className="theatre__cue" aria-hidden="true">{copy.cue}<span className="theatre__track" /></p>

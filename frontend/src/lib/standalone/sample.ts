@@ -43,7 +43,7 @@ export const CINEMA_SCREENS: Screen[] = [
 ];
 
 const LIVE_ROOMS: Record<string, Omit<Screen, 'tiers'> & { seats: Record<string, number> }> = {
-  'Harbour Arena': { id: 'scr-arena', city: 'mumbai', venueId: 'ven-arena', venue: 'Harbour Arena', address: 'Worli Sea Face', name: 'Arena', seats: { vip: 120, gold: 400, silver: 900 } },
+  'Harbour Arena': { id: 'scr-arena', city: 'mumbai', venueId: 'ven-arena', venue: 'Harbour Arena', address: 'Worli Sea Face', name: 'Arena', seats: { vip: 90, gold: 240, silver: 240 } },
   'The Loft, Bandra': { id: 'scr-loft', city: 'mumbai', venueId: 'ven-loft', venue: 'The Loft, Bandra', address: 'Hill Road, Bandra West', name: 'Main Room', seats: { front: 24, standard: 70 } },
   'Juhu Playhouse': { id: 'scr-playhouse', city: 'mumbai', venueId: 'ven-playhouse', venue: 'Juhu Playhouse', address: 'Juhu Church Road', name: 'Main Stage', seats: { stalls: 160, balcony: 88 } },
   'Bayview Stadium': { id: 'scr-stadium', city: 'mumbai', venueId: 'ven-stadium', venue: 'Bayview Stadium', address: 'Marine Lines', name: 'Main Bowl', seats: { pavilion: 120, east: 240, west: 240 } },

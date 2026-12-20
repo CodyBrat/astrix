@@ -5,6 +5,7 @@ import { serverNow } from '@/lib/now';
 import { TheatreHero } from '@/components/theatre/TheatreHero';
 import { LiveCard, MovieCard } from './Cards';
 import { Rail } from './Rail';
+import { GlassCard } from '@/components/liquid-glass';
 
 export async function CityHome({ city }: { city: string }) {
   const [events, cities, now] = await Promise.all([getCityEvents(city), getCities(), serverNow()]);
@@ -27,9 +28,11 @@ export async function CityHome({ city }: { city: string }) {
         )}
 
         <aside className="promo" aria-label="Pricing">
-          <p className="promo__text">
-            <strong>The fee is on the seat map.</strong> ₹30 a seat, shown next to every price before you pick, never added at checkout.
-          </p>
+          <GlassCard className="promo__card">
+            <p className="promo__text">
+              <strong>The fee is on the seat map.</strong> ₹30 a seat, shown next to every price before you pick, never added at checkout.
+            </p>
+          </GlassCard>
         </aside>
 
         {live.length > 0 && (
@@ -44,8 +47,10 @@ export async function CityHome({ city }: { city: string }) {
             {CATEGORIES.map((c) => (
               <li key={c.slug}>
                 <Link className="cat" href={cityPath(city, c.slug)} data-cat={c.slug}>
-                  <span className="cat__label">{c.label}</span>
-                  <span className="cat__count">{counts[c.slug] ? `${counts[c.slug]} on sale` : 'Coming soon'}</span>
+                  <GlassCard className="cat__glass" tint={0.25} blur={6}>
+                    <span className="cat__label">{c.label}</span>
+                    <span className="cat__count">{counts[c.slug] ? `${counts[c.slug]} on sale` : 'Coming soon'}</span>
+                  </GlassCard>
                 </Link>
               </li>
             ))}

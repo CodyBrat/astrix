@@ -1,6 +1,8 @@
 import 'server-only';
 import type { City, EventDetail, EventSummary, ShowSlot, VenueShows } from '../api';
 import { localDate } from '../format';
+import type { SeatMap } from '../seatmap';
+import { HALLS, hallSeats } from './halls';
 import { CINEMA_SCREENS, CITIES, LIVE, liveScreen, type Screen } from './sample';
 import { nowPlayingFilms, type Film } from './tmdb';
 
@@ -142,4 +144,71 @@ export async function getShows(eventId: string, citySlug: string, date: string):
     v.shows.push(slot);
   }
   return [...venues.values()];
+}
+
+/**
+ * A simulated seat map for a standalone show: the hall's real plan, with taken seats spread so the
+ * count matches the "seats left" the showtimes list shows. Steady per show, so a refresh agrees.
+ */
+export async function getSeatMap(showId: string): Promise<SeatMap | null> {
+  const now = new Date();
+  const { films, shows } = await catalogue(now);
+  const show = shows.find((s) => s.id === showId);
+  const hall = show && HALLS[show.screen.id];
+  if (!show || !hall) return null;
+
+  const event = films.find((f) => f.id === show.eventId) ?? LIVE.map(liveDetail).find((e) => e.id === show.eventId);
+  if (!event) return null;
+  const prices = Object.fromEntries(Object.entries(show.screen.tiers).map(([t, v]) => [t, v.price]));
+  const seats = hallSeats(hall, prices);
+
+  // take the seats people take first: the middle of the hall, then outwards, with some noise
+  const taken = seats.length - seatsLeft(show, now);
+  const cols = Math.max(...seats.map((s) => s.x)) + 1;
+  const rowsN = Math.max(...seats.map((s) => s.y)) + 1;
+  const desirability = (s: (typeof seats)[number]) => {
+    const dx = Math.abs(s.x - (cols - 1) / 2) / cols;
+    const dy = Math.abs(s.y - rowsN * 0.6) / rowsN;
+    return dx + dy + ((hash(`${show.id}:${s.id}`) % 1000) / 1000) * 0.6;
+  };
+  for (const s of [...seats].sort((a, b) => desirability(a) - desirability(b)).slice(0, Math.max(0, taken))) s.status = 'booked';
+
+  const categories: SeatMap['categories'] = hall.categories.flatMap((c) => {
+    const own = seats.filter((s) => s.type === c.code);
+    if (!own.length) return [];
+    const available = own.filter((s) => s.status === 'available').length;
+    return [{
+      code: c.code, name: c.name, maxPerBooking: c.maxPerBooking ?? null,
+      minPricePaise: prices[c.code] ?? 0, maxPricePaise: prices[c.code] ?? 0,
+      seatsTotal: own.length, seatsAvailable: available,
+      availability: available === 0 ? 'sold_out' : available / own.length < 0.2 ? 'filling_fast' : 'available',
+    }];
+  });
+
+  const rows: SeatMap['rows'] = [];
+  const sections: SeatMap['sections'] = [];
+  for (const s of seats) {
+    const r = rows[rows.length - 1];
+    if (!r || r.y !== s.y) rows.push({ label: s.row, section: s.section, y: s.y });
+    const sec = sections[sections.length - 1];
+    if (sec?.name === s.section) sec.toY = s.y;
+    else sections.push({ name: s.section, fromY: s.y, toY: s.y });
+  }
+
+  return {
+    show: {
+      id: show.id, startsAt: show.startsAt.toISOString(), status: 'on_sale',
+      event: { id: event.id, title: event.title, kind: event.kind },
+      venue: { id: show.screen.venueId, name: show.screen.venue },
+      screen: { id: show.screen.id, name: show.screen.name, position: hall.position, notes: hall.notes },
+    },
+    pricing: { currency: 'INR', convenienceFeePaisePerSeat: 3000 },
+    holdTtlSeconds: 480,
+    maxSeatsPerBooking: 10,
+    grid: { columns: cols, rows: rowsN },
+    rows,
+    sections,
+    categories,
+    seats,
+  };
 }
